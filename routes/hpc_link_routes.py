@@ -24,7 +24,7 @@ hpc_link_bp = Blueprint("hpc_link", __name__)
 
 USER_ALLOCATION_FIELDS = (
     "allocation_id", "reservation_id", "session_id", "purpose", "status", "can_release", "requested_partition", "requested_gpu_type",
-    "requested_gpu_count", "requested_duration_minutes", "node_name", "scheduler_state", "requested_at", "allocated_at",
+    "requested_gpu_count", "advisory_resources", "requested_duration_minutes", "node_name", "scheduler_state", "requested_at", "allocated_at",
     "expires_at", "released_at", "awaiting_confirmation",
 )
 SCHEDULER_REASONS = {"Resources", "Priority", "ReqNodeNotAvail", "QOSMaxGRESPerUser", "AssocMaxJobsLimit"}
@@ -143,11 +143,10 @@ def get_hpc_link_status():
 @jwt_required()
 def list_gpu_reservations():
     purpose = request.args.get("purpose", "workflow")
-    if purpose not in ("workflow", "playground"):
-        raise ValidationError("Select workflow or playground as the reservation purpose")
+    validate_allocation_purpose(purpose)
     user = _current_user()
     service = HpcReservationService(current_app.hpc_allocation_service)
-    rows = service.list(user=user)
+    rows = service.list(user=user, purpose=purpose)
     for row in rows:
         if row.get("allocation"):
             row["allocation"] = _visible_allocation(row["allocation"], user)

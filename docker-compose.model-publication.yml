@@ -5,7 +5,7 @@ services:
       WEBHDP_MODEL_PUBLICATION_PUBLISHED_EXAMPLE: ${WEBHDP_MODEL_PUBLICATION_PUBLISHED_EXAMPLE:-}
 
   model-publication-worker:
-    image: ${WEBHDP_BACKEND_IMAGE:-webhdp-backend:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.4}}
+    image: ${WEBHDP_BACKEND_IMAGE:-webhdp-backend:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.5}}
     command: ["python", "-m", "scripts.model_publication", "worker"]
     restart: unless-stopped
     init: true

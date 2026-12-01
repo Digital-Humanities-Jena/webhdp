@@ -4,11 +4,6 @@ import api from '@/services/api'
 
 const SETUP_TOKEN_STORAGE_KEY = 'setup_token'
 
-function tokenFromCurrentUrl() {
-  if (typeof window === 'undefined') return ''
-  return new URLSearchParams(window.location.search).get('setup_token')?.trim() || ''
-}
-
 export const useSystemStore = defineStore('system', () => {
   const coreOnly = ref(false)
   const isInitialized = ref(true)
@@ -20,29 +15,16 @@ export const useSystemStore = defineStore('system', () => {
       : ''
   )
 
-  function captureSetupToken() {
-    const token = tokenFromCurrentUrl()
-    if (!token) return setupToken.value
-    setupToken.value = token
-    sessionStorage.setItem(SETUP_TOKEN_STORAGE_KEY, token)
-    return token
-  }
+  // Migrate an in-progress setup from an older tab into memory.
+  if (typeof window !== 'undefined') sessionStorage.removeItem(SETUP_TOKEN_STORAGE_KEY)
 
   function setupRequestConfig() {
-    const token = captureSetupToken()
-    if (!token) return undefined
-    return {
-      headers: {
-        'X-Setup-Token': token,
-      },
-    }
+    if (!setupToken.value) return undefined
+    return { headers: { 'X-Setup-Token': setupToken.value } }
   }
 
   function clearSetupToken() {
     setupToken.value = ''
-    if (typeof window !== 'undefined') {
-      sessionStorage.removeItem(SETUP_TOKEN_STORAGE_KEY)
-    }
   }
 
   async function checkStatus() {
@@ -95,7 +77,6 @@ export const useSystemStore = defineStore('system', () => {
     isInitialized,
     loading,
     setupToken,
-    captureSetupToken,
     clearSetupToken,
     checkStatus,
     checkHealth,

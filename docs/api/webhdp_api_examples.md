@@ -877,3 +877,31 @@ Related references:
 - Full endpoint inventory: `webhdp_api_reference.md`
 - Generated OpenAPI route inventory: `openapi.json`
 - `.hdpc` schema and migration contract: `../architecture/hdpc_schema.md`
+
+## Run a session advisory mapping
+
+Use a mutable batch session with a saved MSF. Set `SESSION_ID` in your shell and retrieve the allowed profiles and installed contract names. These examples use the authenticated user environment described at the start of this guide.
+
+```sh
+ADVISORY_URL="$BASE_URL/sessions/$SESSION_ID/advisory"
+curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" "$ADVISORY_URL"
+```
+
+For CPU proposals, inspect the chosen contract’s `model_columns` and `model_target_columns`. Include its `model_policy_sha256` value alongside `model_profile` in the creation request. If the policy has changed, fetch the contract again and confirm the revised columns before submitting. A rules-only request omits both fields.
+
+With the published-dataset contract from the mapping guide installed, the following request creates a rules-only run. Reuse its request key when retrying the same input. A revised MSF or changed policy needs a fresh key. [Example source contract](../guides/advisory_intelligence.md#a-reproducible-contract)
+
+```sh
+curl --fail --silent --show-error -X POST "$ADVISORY_URL/runs" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  --data '{"contract":"zenodo-source","profiles":["zenodo"],"request_key":"catalogue-revision-1"}'
+```
+
+Set `RUN_ID` to the returned `data.id`. Read the run detail until it reaches a terminal state, then save its manifest. For a ready Zenodo artifact on the first row of a completed run, request `$ADVISORY_URL/runs/$RUN_ID/rows/0/zenodo/artifact` with the same session user's authorization.
+
+```sh
+curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" \
+  "$ADVISORY_URL/runs/$RUN_ID?offset=0&limit=25"
+curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" \
+  "$ADVISORY_URL/runs/$RUN_ID/manifest" --output evidence.jsonl
+```

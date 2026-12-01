@@ -2,7 +2,7 @@
 
 This guide is for administrators and operators preparing WebHDP for production or a public scientific demonstration.
 
-For an existing deployment, start with the [alpha.4 upgrade checklist](upgrade_alpha4.md).
+For an existing deployment, start with the [Alpha-5 upgrade checklist](upgrade_alpha5.md).
 For a public presentation, use the [pre-reserved GPU runbook](prereserved_gpu_demo.md).
 For external applications, use the separate [WebHDP-Link deployment runbook](webhdp_link_deployment.md).
 
@@ -76,13 +76,13 @@ Archived legacy fallback details live in `hdp_server_integration_guide.md`, but 
 
 ## 3. First-Time Setup Procedure
 1. Start services.
-2. Open `/setup?setup_token=<generated_setup_token>` in the UI when using `SETUP_BOOTSTRAP_TOKEN`.
+2. Open `/setup` and enter the value of `SETUP_BOOTSTRAP_TOKEN` in the **Setup token** field.
 3. Run system checks.
 4. Create initial admin account.
 5. Complete setup flag.
 
 The setup token is only for first-run bootstrap. After successful setup the UI
-clears it from browser session storage and routes the operator to `/login`.
+clears it from memory and routes the operator to `/login`.
 When the frontend and backend are on different origins, include the frontend
 origin in `CORS_ORIGINS` so setup POST requests can pass browser preflight.
 6. Log in as admin and configure storage + pipeline settings.

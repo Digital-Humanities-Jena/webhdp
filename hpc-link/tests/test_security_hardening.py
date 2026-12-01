@@ -111,6 +111,24 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertEqual(recover.call_args.args, (request_id, principal))
 
     @patch('app.security.get_settings')
+    def test_legacy_key_is_scoped_to_advisory_allocation_methods_and_ids(self, mock_settings):
+        mock_settings.return_value.api_key = "cpu-test-key"
+        mock_settings.return_value.legacy_api_key_auth_enabled = True
+        headers = {"X-API-Key": "cpu-test-key"}
+        path = "/api/apps/webhdp/advisory/allocations"
+        key = str(uuid4())
+        # The schema rejects the empty CPU request after the key passed authentication.
+        self.assertEqual(self.client.post(path, json={}, headers=headers).status_code, 422)
+        receipt = {"session_id": key, "job_id": "", "cancelled": True, "message": "closed"}
+        with patch("app.routers.apps.hpc_application_service.cancel_advisory_request",
+                   new_callable=AsyncMock, return_value=receipt) as cancel:
+            self.assertEqual(self.client.delete(f"{path}/{key}", headers=headers).status_code, 200)
+            self.assertFalse(cancel.call_args.args[1].is_admin)
+            self.assertEqual(self.client.delete(f"{path}/arbitrary-string", headers=headers).status_code, 403)
+            cancel.assert_awaited_once()
+        self.assertEqual(self.client.post("/api/apps/webhdp/reservations", json={}, headers=headers).status_code, 403)
+
+    @patch('app.security.get_settings')
     def test_health_check_bypass(self, mock_settings):
         # API Key enabled
         mock_settings.return_value.api_key = "secret-key"

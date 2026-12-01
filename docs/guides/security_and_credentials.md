@@ -60,6 +60,13 @@ Operators should:
 - keep `.env`, service-account JSON, local databases, logs, and session directories out of Git
 - verify backups and screenshots do not expose cleartext credentials
 
+When sharing evaluation results, export aggregate timings, counts and artifact
+checksums. Keep the original scheduler receipts in the operator workspace.
+Compute-node names, account names, job numbers and home-directory paths can
+appear in archive member names as well as in logs. Inspect nested archives
+before distribution. Git author and committer addresses also travel with
+history; a source archive can be shared without those headers.
+
 ## Connected Applications
 
 WebHDP-Link registers exact application origins and callbacks. It uses

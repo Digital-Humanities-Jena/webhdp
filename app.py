@@ -443,6 +443,7 @@ def health_check():
         data={
             "status": "healthy",
             "environment": env,
+            "features": {"advisory_intelligence": bool(app.config.get("ADVISORY_INTELLIGENCE_ENABLED"))},
             "config": {
                 "enable_local_edm_validation": app.config.get("ENABLE_LOCAL_EDM_VALIDATION", True),
                 "local_edm_validator_required": app.config.get("LOCAL_EDM_VALIDATOR_REQUIRED", True),
@@ -664,8 +665,7 @@ def hpc_queue(once, interval):
     from services.maintenance_service import maintenance_status
 
     if once:
-        if not maintenance_status()["enabled"]:
-            app.hpc_allocation_service.process_queue()
+        app.hpc_allocation_service.process_queue(cleanup_only=maintenance_status()["enabled"])
         return
 
     stopping = Event()
@@ -678,8 +678,7 @@ def hpc_queue(once, interval):
     while not stopping.is_set():
         with app.app_context():
             try:
-                if not maintenance_status()["enabled"]:
-                    app.hpc_allocation_service.process_queue()
+                app.hpc_allocation_service.process_queue(cleanup_only=maintenance_status()["enabled"])
             except Exception:
                 app.logger.exception("Could not refresh the HPC allocation queue")
         stopping.wait(interval)

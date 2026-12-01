@@ -523,12 +523,17 @@ router.beforeEach(async (to, from, next) => {
     await systemStore.checkStatus()
   }
 
+  if (Object.hasOwn(to.query, 'setup_token')) {
+    const { setup_token, ...query } = to.query
+    if (!isPublicRoute && !systemStore.isInitialized && typeof setup_token === 'string') {
+      systemStore.setupToken = setup_token.trim()
+    }
+    next({ path: to.path, query, hash: to.hash, replace: true })
+    return
+  }
+
   if (!systemStore.isInitialized && to.path !== '/setup' && !isDocsRoute && !isPublicRoute) {
-    const setupToken = String(to.query.setup_token || '').trim()
-    next({
-      path: '/setup',
-      query: setupToken ? { setup_token: setupToken } : {},
-    })
+    next('/setup')
     return
   }
 

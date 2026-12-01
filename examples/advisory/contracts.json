@@ -1,0 +1,17 @@
+{
+  "zenodo-source": {
+    "label": "Published Zenodo datasets",
+    "sources": [
+      {
+        "provider": "zenodo",
+        "id_column": "Published record",
+        "subject": "deposit",
+        "native_zenodo": true,
+        "asset_records": {
+          "b5a0eee1982ef6e38091bd6f1a1e64789dde8638b2c23125ff4c6727af8f2484": "10344936",
+          "a0589d8515c586808985814fc1d0fe1c4b0d2ba3c2eadd69c3084ad3d2b3d946": "10344936"
+        }
+      }
+    ]
+  }
+}

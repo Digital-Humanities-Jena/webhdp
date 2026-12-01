@@ -18,6 +18,10 @@ and where mapping behavior can be tuned.
 - Manage EDM templates and local validator behavior.
 - Use local QA tools for metadata normalization, MSF validation, and output preview.
 
+## Advisory Intelligence
+
+An enabled batch session exposes **Open advisory mapping** in the **Linked Metadata** step. The session manager selects a registered crosswalk and target profiles. Completed runs provide a local artifact for each ready profile and an evidence manifest for the entire run. An owner with HPC access can separately request source-column proposals. [Run and interpret a mapping](../guides/advisory_intelligence.md)
+
 ## Session And File Metadata
 
 Primary actor: publishing user.

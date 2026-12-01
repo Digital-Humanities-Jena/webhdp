@@ -1,9 +1,11 @@
+x-backend-image: &backend-image ${WEBHDP_BACKEND_IMAGE:-webhdp-backend:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.5}}
+
 services:
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    image: webhdp-backend:${WEBHDP_IMAGE_TAG:-plesk}
+    image: *backend-image
     command: >
       gunicorn --bind 0.0.0.0:5000
       --workers ${GUNICORN_WORKERS:-2}
@@ -33,7 +35,7 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    image: webhdp-frontend:${WEBHDP_IMAGE_TAG:-plesk}
+    image: ${WEBHDP_FRONTEND_IMAGE:-webhdp-frontend:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.5}}
     cpus: 0.25
     mem_limit: 160m
     mem_reservation: 64m
@@ -66,7 +68,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    image: webhdp-backend:${WEBHDP_IMAGE_TAG:-plesk}
+    image: *backend-image
     command: >
       celery -A celery_app.celery worker
       --loglevel=info
@@ -91,11 +93,23 @@ services:
     volumes:
       - ${WEBHDP_INSTANCE_PATH:-./instance}:/app/instance
 
+  advisory-worker:
+    image: *backend-image
+    networks:
+      - hdp-network
+      - hpc-link-net
+
+  hpc-queue:
+    image: *backend-image
+    networks:
+      - hdp-network
+      - hpc-link-net
+
   fast-renderer:
     build:
       context: ./external_code/fast_renderer
       dockerfile: Dockerfile
-    image: webhdp-fast-renderer:${WEBHDP_IMAGE_TAG:-plesk}
+    image: ${WEBHDP_FAST_RENDERER_IMAGE:-webhdp-fast-renderer:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.5}}
     cpus: 1.0
     mem_limit: 3500m
     mem_reservation: 1024m
@@ -113,7 +127,7 @@ services:
     build:
       context: ./external_code/any_to_usdz
       dockerfile: Dockerfile
-    image: webhdp-any-to-usdz:${WEBHDP_IMAGE_TAG:-plesk}
+    image: ${WEBHDP_ANY_TO_USDZ_IMAGE:-webhdp-any-to-usdz:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.5}}
     platform: ${ANY_TO_USDZ_PLATFORM:-linux/amd64}
     cpus: 1.0
     mem_limit: 2500m

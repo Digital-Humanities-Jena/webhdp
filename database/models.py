@@ -3,7 +3,7 @@ import json
 import uuid
 from datetime import datetime
 
-from sqlalchemy import and_
+from sqlalchemy import and_, event
 from sqlalchemy.orm import foreign
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -1030,6 +1030,7 @@ class HpcAllocation(db.Model):
     requested_partition = db.Column(db.String(64), nullable=False)
     requested_gpu_type = db.Column(db.String(64), nullable=True)
     requested_gpu_count = db.Column(db.Integer, nullable=False, default=1)
+    advisory_resources_json = db.Column(db.Text, nullable=True)
     requested_duration_minutes = db.Column(db.Integer, nullable=False, default=30)
     partition_sequence_json = db.Column(db.Text, nullable=True)
     partition_attempt_index = db.Column(db.Integer, nullable=False, default=0)
@@ -1054,6 +1055,19 @@ class HpcAllocation(db.Model):
     user = db.relationship("User", lazy=True)
     session = db.relationship("Session", lazy=True)
     reservation = db.relationship("HpcReservation", lazy=True)
+
+
+@event.listens_for(Session, "before_delete")
+def _detach_advisory_leases_on_session_delete(_mapper, connection, session):
+    # Keep scheduler receipts until cancellation is acknowledged. The mapping
+    # run and its evidence may be removed by the session's foreign-key cascade.
+    leases = HpcAllocation.__table__
+    linked = (leases.c.session_id == session.id) & (leases.c.purpose == "advisory")
+    notices = Notification.__table__
+    connection.execute(notices.update().where(
+        notices.c.session_id == session.id, notices.c.entity_type == "hpc_allocation",
+        notices.c.entity_id.in_(db.select(leases.c.public_id).where(linked))).values(session_id=None))
+    connection.execute(leases.update().where(linked).values(session_id=None))
 
 
 class HpcArtifact(db.Model):
@@ -2009,3 +2023,5 @@ class PlaygroundRun(db.Model):
 from database.webhdp_link_models import (  # noqa: E402,F401
     LinkClient, LinkPublication, LinkCode, LinkToken, LinkUpload, LinkRun, LinkArtifact,
 )
+
+from database.advisory_models import AdvisoryRow, AdvisoryRun  # noqa: E402,F401

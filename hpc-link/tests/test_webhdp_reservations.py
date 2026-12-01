@@ -293,3 +293,95 @@ def test_routes_require_admin_registration_but_service_user_can_claim(cluster, m
     assert result.status_code == 200 and result.json()["detached"] and not result.json()["cancelled"]
     selected["actor"] = cluster.admin
     assert client.delete(f"{base}/reservations/{reservation_id}").status_code == 204
+
+
+def cpu_profile(model="e4b"):
+    return {"model_profile": model, "physical_cores": 16, "memory_mb": 16384 if model == "e4b" else 40960,
+            "cpu_constraint": "cpu6248r"}
+
+
+@pytest.mark.asyncio
+async def test_advisory_keyed_submit_hold_script_and_receipt_recovery(cluster, monkeypatch):
+    payload = WebHdpSessionCreateRequest(request_id=uuid4(), partition="interactive", gpu_count=0,
+                                         purpose="advisory", advisory_resources=cpu_profile())
+    owner = replace(cluster.owner, allowed_partitions=["interactive"])
+    with pytest.raises(HTTPException, match="disabled"):
+        await cluster.service.create_webhdp_session(payload, owner)
+    cluster.service._settings = cluster.service._settings.model_copy(update={"webhdp_advisory_runtime_root": "/runtime"})
+    sftp = AsyncMock()
+    sftp.__aenter__.return_value = sftp
+    handle = AsyncMock()
+    sftp.open = Mock(return_value=handle)
+    monkeypatch.setattr(gateway.ssh_manager, "open_sftp", AsyncMock(return_value=sftp))
+    scheduler = AsyncMock(side_effect=[("", "", 0), ("", "disconnected", 1), ("923;draco", "", 0), ("", "", 0)])
+    monkeypatch.setattr(gateway.ssh_manager, "run_command", scheduler)
+    with pytest.raises(HTTPException, match="confirm"):
+        await cluster.service.create_webhdp_session(payload, owner)
+    script = handle.__aenter__.return_value.write.call_args.args[0]
+    assert "#SBATCH --nodes=1" in script and "#SBATCH --ntasks=1" in script and "#SBATCH --hint=nomultithread" in script
+    assert "#SBATCH --cpus-per-task=16" in script and "#SBATCH --mem=16384M" in script
+    assert "#SBATCH --constraint=cpu6248r" in script and "--gres" not in script and "module load" not in script
+    restarted = gateway.HpcApplicationGatewayService()
+    recovered = await restarted.get_webhdp_session_request(str(payload.request_id), owner)
+    assert recovered.job_id == "923"
+    hold = restarted._webhdp_sessions[recovered.session_id]
+    assert hold.advisory_resources == cpu_profile()
+    closed = await restarted.cancel_advisory_request(recovered.session_id, owner)
+    assert closed.cancelled and closed.job_id == "923"
+    commands = [c.args[0] for c in scheduler.call_args_list]
+    assert len([c for c in commands if "sbatch --parsable" in c]) == 1
+    assert commands[-1] == f"scancel --user=cluster-owner --name=hpc-link-webhdp-{payload.request_id} 923"
+
+
+@pytest.mark.asyncio
+async def test_cancelling_unreceived_advisory_request_prevents_delayed_creation(cluster):
+    key = uuid4()
+    closed = await cluster.service.cancel_advisory_request(str(key), cluster.owner)
+    assert closed.cancelled
+    restarted = gateway.HpcApplicationGatewayService()
+    restarted._settings = restarted._settings.model_copy(update={"webhdp_advisory_runtime_root": "/runtime"})
+    with pytest.raises(HTTPException, match="already released"):
+        await restarted.create_webhdp_session(WebHdpSessionCreateRequest(request_id=key, partition="interactive",
+            purpose="advisory", gpu_count=0, advisory_resources=cpu_profile()),
+            replace(cluster.owner, allowed_partitions=["interactive"]))
+    with pytest.raises(HTTPException) as forbidden:
+        await restarted.cancel_advisory_request(str(key), cluster.other)
+    assert forbidden.value.status_code == 403
+    assert not cluster.commands
+
+
+@pytest.mark.asyncio
+async def test_advisory_adoption_checks_actual_physical_affinity_and_memory(cluster, monkeypatch):
+    cluster.service._settings = cluster.service._settings.model_copy(update={"webhdp_advisory_runtime_root": "/runtime"})
+    cluster.job.update(partition="interactive", nodes="node008", tres_alloc_str="cpu=32,mem=16G,node=1")
+    reservation = await register(cluster)
+    assert reservation.gpu_count == 0 and reservation.cpus == 32
+    with pytest.raises(HTTPException) as wrong_purpose:
+        await cluster.service.adopt_webhdp_session(WebHdpSessionAdoptRequest(
+            reservation_id=reservation.reservation_id, claim_id=uuid4()), cluster.owner)
+    assert wrong_purpose.value.status_code == 422
+    claim = {"reservation_id": reservation.reservation_id, "claim_id": uuid4(), "advisory_resources": cpu_profile()}
+    with pytest.raises(HTTPException, match="does not fit"):
+        await cluster.service.adopt_webhdp_session(WebHdpSessionAdoptRequest(
+            **{**claim, "advisory_resources": cpu_profile("26b")}), cluster.owner)
+    previous = gateway.ssh_manager.run_command
+    affinity = 8
+    features = "cpu6248r"
+    async def command(text, **options):
+        if text.startswith("sinfo "):
+            return features, "", 0
+        if text.startswith("srun ") and "sched_getaffinity" in text:
+            assert "--threads-per-core=1 --cpu-bind=threads" in text
+            return str(affinity), "", 0
+        return await previous(text, **options)
+    monkeypatch.setattr(gateway.ssh_manager, "run_command", command)
+    with pytest.raises(HTTPException, match="physical cores"):
+        await cluster.service.adopt_webhdp_session(WebHdpSessionAdoptRequest(**claim), cluster.owner)
+    features = "other"
+    with pytest.raises(HTTPException, match="CPU feature"):
+        await cluster.service.adopt_webhdp_session(WebHdpSessionAdoptRequest(**claim), cluster.owner)
+    features, affinity = "cpu6248r", 16
+    lease = await cluster.service.adopt_webhdp_session(WebHdpSessionAdoptRequest(**claim), cluster.owner)
+    assert lease.externally_managed and lease.gpu_count == 0
+    assert (await cluster.service.stop_webhdp_session(lease.session_id, cluster.owner)).detached
+    assert not any("scancel" in c or "sbatch" in c for c in cluster.commands)

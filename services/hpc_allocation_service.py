@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Any, Dict, Optional
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from flask import current_app
 from sqlalchemy import or_
 
 from database.database import db
@@ -27,7 +30,7 @@ from services.session_access_service import can_edit_session, is_session_mutable
 TERMINAL_ALLOCATION_STATES = {"failed", "released", "expired", "cancelled"}
 ACTIVE_ALLOCATION_STATES = {"allocating", "running"}
 QUEUEABLE_ALLOCATION_STATES = {"queued", "allocating", "running"}
-ALLOCATION_PURPOSES = {"workflow", "playground"}
+ALLOCATION_PURPOSES = {"workflow", "playground", "advisory"}
 MAX_SESSION_ID = 2**63 - 1
 PARTITION_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 DEFAULT_PARTITION_PLACEHOLDER = "partition-a"
@@ -103,15 +106,53 @@ def parse_allocation_integer(value: Any, *, name: str, minimum: int, maximum: Op
 
 
 def validate_allocation_purpose(purpose: str) -> str:
-    if purpose not in ALLOCATION_PURPOSES:
-        raise ValidationError("Select workflow or playground as the allocation purpose.")
+    if not isinstance(purpose, str) or purpose not in ALLOCATION_PURPOSES:
+        raise ValidationError("Select workflow, playground or advisory as the allocation purpose.")
+    if purpose == "advisory" and not current_app.config.get("ADVISORY_INTELLIGENCE_ENABLED", False):
+        raise ValidationError("Advisory Intelligence is disabled")
     return purpose
+
+
+ADVISORY_MEMORY_MB = {"e4b": 16384, "26b": 40960}
+
+
+@lru_cache(maxsize=8)
+def _configured_advisory_profiles(value: str) -> tuple[str, ...]:
+    profiles = tuple(dict.fromkeys(item.strip() for item in value.split(",") if item.strip()))
+    if any(profile not in ADVISORY_MEMORY_MB for profile in profiles):
+        logging.getLogger(__name__).warning("Invalid WEBHDP_ADVISORY_MODEL_PROFILES setting; CPU proposals are disabled.")
+        return ()
+    return profiles
+
+
+def advisory_model_profiles() -> list[str]:
+    return list(_configured_advisory_profiles(os.environ.get("WEBHDP_ADVISORY_MODEL_PROFILES", "")))
+
+
+def advisory_resources(model_profile: str) -> dict:
+    if not isinstance(model_profile, str) or model_profile not in advisory_model_profiles():
+        raise ValidationError("Select an enabled advisory model profile")
+    constraint = os.environ.get("WEBHDP_ADVISORY_CPU_CONSTRAINT", "").strip() or None
+    if constraint and (len(constraint) > 128 or
+                       not all(PARTITION_TOKEN_RE.fullmatch(token) for token in constraint.split("|"))):
+        raise ValidationError("Invalid configured advisory CPU constraint")
+    return {"model_profile": model_profile, "physical_cores": 16, "memory_mb": ADVISORY_MEMORY_MB[model_profile],
+            "cpu_constraint": constraint}
+
+
+def advisory_partitions() -> list[str]:
+    parts = HpcAllocationService.parse_partition_sequence(os.environ.get("WEBHDP_ADVISORY_CPU_PARTITIONS", "interactive"))
+    if not parts:
+        raise ValidationError("Configure at least one advisory CPU partition")
+    return parts
 
 
 class HpcAllocationService:
     """Coordinates WebHDP-side allocation permissions and HPC-Link API calls."""
 
     def _notify_allocation(self, allocation: HpcAllocation, *, notification_type: str, title: str, body: str, severity: str = "info") -> None:
+        if allocation.purpose == "advisory" and allocation.user is None:
+            return
         notify_user(
             recipient_user_id=allocation.user_id,
             notification_type=notification_type,
@@ -119,7 +160,7 @@ class HpcAllocationService:
             severity=severity,
             title=title,
             body=body,
-            session_id=allocation.session_id,
+            session_id=None if allocation.purpose == "advisory" and allocation.session is None else allocation.session_id,
             entity_type="hpc_allocation",
             entity_id=allocation.public_id,
             action_url="/tools/hpc-diagnostics",
@@ -224,6 +265,20 @@ class HpcAllocationService:
             raise ValidationError("HPC-Link is disabled")
         return HpcLinkClient(base_url=config.base_url or "", token=self._token(config))
 
+    def _advisory_release_client(self, allocation):
+        config = self.get_or_create_config()
+        resources = json.loads(allocation.advisory_resources_json or "{}")
+        original = allocation.reservation.gateway_url if allocation.reservation_id else resources.get("gateway_url")
+        configured = (config.base_url or "").rstrip("/")
+        if original and original != configured:
+            raise ValidationError("Restore the original HPC-Link connection to release this CPU lease")
+        if config.enabled:
+            return self.client(config)
+        if not original or not configured:
+            raise ValidationError("The original HPC-Link connection for this CPU lease is unavailable")
+        # A disabled integration may only close an existing request on its original gateway.
+        return HpcLinkClient(base_url=configured, token=self._token(config))
+
     def validate_config(self) -> Dict[str, Any]:
         config = self.get_or_create_config()
         try:
@@ -242,7 +297,7 @@ class HpcAllocationService:
 
     @staticmethod
     def user_can_allocate(user: User, *, purpose: str = "workflow") -> bool:
-        if not user:
+        if not user or (purpose == "advisory" and not current_app.config.get("ADVISORY_INTELLIGENCE_ENABLED", False)):
             return False
         if user.role == UserRole.ADMIN:
             return True
@@ -256,6 +311,10 @@ class HpcAllocationService:
             raise SecurityError("HPC-Link access is not enabled for this account")
 
     def serialize_allocation(self, allocation: HpcAllocation) -> Dict[str, Any]:
+        resources = json.loads(allocation.advisory_resources_json or "null")
+        if resources:
+            resources.pop("gateway_url", None)
+            resources.pop("release_pending", None)
         return {
             "allocation_id": allocation.public_id,
             "reservation_id": allocation.reservation.public_id if allocation.reservation_id else None,
@@ -264,7 +323,7 @@ class HpcAllocationService:
             "purpose": allocation.purpose,
             "status": allocation.status,
             "can_release": (allocation.status in QUEUEABLE_ALLOCATION_STATES
-                            and not self._awaiting_submission_confirmation(allocation)
+                            and (allocation.purpose == "advisory" or not self._awaiting_submission_confirmation(allocation))
                             and not self.allocation_is_in_use(allocation)),
             "awaiting_confirmation": self._awaiting_submission_confirmation(allocation),
             "requested_partition": allocation.requested_partition,
@@ -275,6 +334,7 @@ class HpcAllocationService:
             "partition_attempt_history": _json_list(allocation.partition_attempt_history_json),
             "requested_gpu_type": allocation.requested_gpu_type,
             "requested_gpu_count": allocation.requested_gpu_count,
+            "advisory_resources": resources,
             "requested_duration_minutes": allocation.requested_duration_minutes,
             "remote_session_id": allocation.remote_session_id,
             "remote_job_id": allocation.remote_job_id,
@@ -399,6 +459,10 @@ class HpcAllocationService:
 
     @staticmethod
     def allocation_is_in_use(allocation: HpcAllocation) -> bool:
+        if allocation.purpose == "advisory" and allocation.id is not None:
+            from database.advisory_models import AdvisoryRun
+            return AdvisoryRun.query.filter(AdvisoryRun.allocation_id == allocation.id,
+                                            AdvisoryRun.status.in_({"queued", "running"})).first() is not None
         if allocation.status != "running" or allocation.session_id is None:
             return False
         if any(model.query.filter(model.session_id == allocation.session_id,
@@ -439,8 +503,32 @@ class HpcAllocationService:
             return False
         return True
 
+    @staticmethod
+    def _bind_advisory_run(run_id, allocation):
+        from database.advisory_models import AdvisoryRun
+        marker = json.loads(allocation.advisory_resources_json or "{}").get("created_for_run")
+        if marker and marker != run_id:
+            raise OperationConflict("Another advisory run owns this allocation")
+        if not run_id:
+            return
+        if AdvisoryRun.query.filter(AdvisoryRun.allocation_id == allocation.id, AdvisoryRun.id != run_id,
+                                    AdvisoryRun.status.in_({"queued", "running"})).first():
+            raise OperationConflict("An advisory run is already using this allocation")
+        # A concurrent cancellation or completed run cannot acquire resources.
+        bound = AdvisoryRun.query.filter(
+            AdvisoryRun.id == run_id, AdvisoryRun.user_id == allocation.user_id,
+            AdvisoryRun.session_id == allocation.session_id,
+            AdvisoryRun.model_profile == json.loads(allocation.advisory_resources_json)["model_profile"],
+            AdvisoryRun.status.in_({"queued", "running"}),
+            or_(AdvisoryRun.allocation_id.is_(None), AdvisoryRun.allocation_id == allocation.id),
+        ).update({"allocation_id": allocation.id}, synchronize_session=False)
+        if bound != 1:
+            db.session.rollback()
+            raise OperationConflict("This advisory run is no longer eligible for the allocation")
+
     @serialize_registry("hpc-allocation-queue")
-    def request_allocation(self, *, user: User, session_id: Optional[int], purpose: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def request_allocation(self, *, user: User, session_id: Optional[int], purpose: str, payload: Dict[str, Any],
+                           advisory_run_id: Optional[str] = None) -> Dict[str, Any]:
         config = self.get_or_create_config()
         if not config.enabled:
             raise ValidationError("HPC-Link is not enabled on this WebHDP instance")
@@ -452,15 +540,21 @@ class HpcAllocationService:
             session_row = db.session.get(DBSession, session_id)
             if session_row is None:
                 raise ResourceNotFoundError("Session not found")
-            if session_row.user_id != user.id and user.role != UserRole.ADMIN:
+            if session_row.user_id != user.id and (purpose == "advisory" or user.role != UserRole.ADMIN):
                 raise SecurityError("Access denied for this workflow session")
             if not is_session_mutable(session_row):
                 raise SecurityError("This read-only session cannot request an HPC allocation")
-        elif purpose == "playground":
-            raise ValidationError("Select an upload session before requesting a Playground allocation.")
+        elif purpose in ("playground", "advisory"):
+            raise ValidationError(f"Select an upload session before requesting a {purpose} allocation.")
 
         limits = self._request_limits()
-        raw_gpu_count = payload.get("gpu_count")
+        resources = None
+        if purpose == "advisory":
+            resources = advisory_resources(payload.get("model_profile"))
+            if payload.get("gpu_type") or (payload.get("gpu_count") is not None and
+                    parse_allocation_integer(payload["gpu_count"], name="GPU count", minimum=0) != 0):
+                raise ValidationError("Advisory inference requires a CPU allocation")
+        raw_gpu_count = 0 if resources else payload.get("gpu_count")
         explicit_gpu_count = raw_gpu_count not in (None, "")
         requested_gpu_count = parse_allocation_integer(
             raw_gpu_count if explicit_gpu_count else config.default_gpu_count if config.default_gpu_count is not None else 1,
@@ -476,13 +570,27 @@ class HpcAllocationService:
         if requested_duration > limits["max_duration_minutes"]:
             raise HpcQuotaExceeded(f"An allocation can request at most {limits['max_duration_minutes']} minutes.")
         gpu_type = str(payload.get("gpu_type") or config.default_gpu_type or "").strip() or None
+        if resources:
+            gpu_type = None
         if gpu_type and not PARTITION_TOKEN_RE.fullmatch(gpu_type):
             raise ValidationError("GPU type must be a Slurm resource name.")
 
+        if resources:
+            partition_sequence = advisory_partitions()
+            if payload.get("partition"):
+                if payload["partition"] not in partition_sequence:
+                    raise ValidationError("Choose a configured advisory CPU partition")
+                partition_sequence = [payload["partition"]]
+        else:
+            partition_sequence = self._partition_sequence_for_request(config, payload)
+
         existing = HpcAllocation.query.filter_by(session_id=session_id).filter(
             HpcAllocation.status.in_(QUEUEABLE_ALLOCATION_STATES))
-        if session_id is not None:
-            existing = existing.filter(or_(HpcAllocation.purpose == purpose, HpcAllocation.reservation_id.is_not(None)))
+        if session_id is not None and not resources:
+            existing = existing.filter(HpcAllocation.purpose != "advisory",
+                                       or_(HpcAllocation.purpose == purpose, HpcAllocation.reservation_id.is_not(None)))
+        elif purpose == "advisory":
+            existing = existing.filter_by(purpose=purpose)
         else:
             existing = existing.filter_by(user_id=user.id, purpose=purpose)
         existing = existing.order_by(HpcAllocation.requested_at.desc(), HpcAllocation.id.desc()).first()
@@ -491,6 +599,18 @@ class HpcAllocationService:
                 raise OperationConflict("This upload session already has an HPC allocation owned by another account.")
             self.process_queue()
             if existing.status in QUEUEABLE_ALLOCATION_STATES:
+                if resources:
+                    existing_resources = json.loads(existing.advisory_resources_json or "{}")
+                    if existing_resources.get("release_pending"):
+                        raise OperationConflict("The CPU lease is being released.")
+                    if (any(existing_resources.get(k) != v for k, v in resources.items())
+                            or existing.requested_partition not in partition_sequence):
+                        raise OperationConflict("A different advisory profile is already assigned to this session")
+                    if existing.status == "running" and (not existing.expires_at or
+                                                         existing.expires_at <= _utc_now_naive() + timedelta(seconds=60)):
+                        raise OperationConflict("This advisory allocation is about to expire")
+                    self._bind_advisory_run(advisory_run_id, existing)
+                    db.session.commit()
                 if explicit_gpu_count and existing.requested_gpu_count < requested_gpu_count:
                     raise ValidationError(f"The existing allocation has {existing.requested_gpu_count} GPU(s). Release it before requesting {requested_gpu_count} GPU(s).")
                 return self.serialize_allocation(existing)
@@ -501,7 +621,10 @@ class HpcAllocationService:
         if self._queued_count() >= limits["global_queued_limit"]:
             raise HpcQuotaExceeded("The WebHDP HPC queue is full. Try again when a request starts or finishes.")
 
-        partition_sequence = self._partition_sequence_for_request(config, payload)
+        if resources and config.base_url:
+            resources["gateway_url"] = config.base_url.rstrip("/")
+        if resources and advisory_run_id:
+            resources["created_for_run"] = advisory_run_id
         allocation = HpcAllocation(
             user_id=user.id,
             session_id=session_id,
@@ -510,11 +633,15 @@ class HpcAllocationService:
             requested_partition=partition_sequence[0],
             requested_gpu_type=gpu_type,
             requested_gpu_count=requested_gpu_count,
+            advisory_resources_json=json.dumps(resources) if resources else None,
             requested_duration_minutes=requested_duration,
             partition_sequence_json=json.dumps(partition_sequence),
             partition_attempt_index=0,
         )
         db.session.add(allocation)
+        if resources and advisory_run_id:
+            db.session.flush()
+            self._bind_advisory_run(advisory_run_id, allocation)
         db.session.commit()
         self._notify_allocation(
             allocation,
@@ -526,11 +653,14 @@ class HpcAllocationService:
         self.process_queue()
         return self.serialize_allocation(allocation)
 
-    def process_queue(self) -> None:
+    def process_queue(self, *, cleanup_only=False) -> None:
         try:
             with registry_lock('hpc-allocation-queue'):
                 db.session.expire_all()
-                self._process_queue()
+                if cleanup_only:
+                    self._reconcile_advisory_leases(self.get_or_create_config())
+                else:
+                    self._process_queue()
         except OperationConflict:
             return  # Another request is already advancing the shared queue.
 
@@ -544,20 +674,69 @@ class HpcAllocationService:
             db.session.refresh(allocation)
             return self.serialize_allocation(allocation)
 
+    def _reconcile_advisory_leases(self, config):
+        from database.advisory_models import AdvisoryRun
+        from services.hpc_reservation_service import HpcReservationService
+
+        reservations = HpcReservationService(self)
+        awaiting_release = set()
+        leases = HpcAllocation.query.filter(
+            HpcAllocation.purpose == "advisory", HpcAllocation.status.in_(QUEUEABLE_ALLOCATION_STATES))
+        for lease in leases.order_by(HpcAllocation.id).all():
+            grant_valid = (not lease.reservation_id or
+                           lease.reservation.enabled and reservations.can_use(lease.reservation, lease.user))
+            endpoint = (lease.reservation.gateway_url if lease.reservation_id
+                        else json.loads(lease.advisory_resources_json or "{}").get("gateway_url"))
+            if (config.enabled and self.user_can_allocate(lease.user, purpose="advisory") and not lease.user.force_password_change
+                    and lease.session and lease.user_id == lease.session.user_id and grant_valid
+                    and (not endpoint or endpoint == (config.base_url or "").rstrip("/"))
+                    and self._advisory_still_requested(lease)):
+                continue
+            # Fence an in-flight reply. A local owner can still use the verified
+            # mapping if only access to the CPU portion was withdrawn.
+            active = AdvisoryRun.query.filter(AdvisoryRun.allocation_id == lease.id,
+                                              AdvisoryRun.status.in_({"queued", "running"}))
+            if (current_app.config.get("ADVISORY_INTELLIGENCE_ENABLED") and lease.session and lease.user
+                    and lease.user.is_verified and not lease.user.force_password_change
+                    and lease.user_id == lease.session.user_id and is_session_mutable(lease.session)):
+                active.filter_by(phase="inference").update({
+                    "status": "completed", "message": "CPU proposals unavailable. Verified local decisions were retained.",
+                }, synchronize_session=False)
+            active.update({"status": "cancelled", "message": "CPU lease access ended."}, synchronize_session=False)
+            db.session.commit()
+            try:
+                self.release(lease, protect_running=True, advance_queue=False)
+            except AppException:
+                # The durable allocation is the retry record, also after its run was deleted.
+                db.session.rollback()
+                lease.last_error = "Awaiting confirmation of advisory lease release."
+                db.session.commit()
+                awaiting_release.add(lease.id)
+        return awaiting_release
+
     def _process_queue(self) -> None:
         config = self.get_or_create_config()
+        awaiting_release = self._reconcile_advisory_leases(config)
         if not config.enabled:
             return
         for allocation in HpcAllocation.query.filter(
             HpcAllocation.status.in_(list(ACTIVE_ALLOCATION_STATES))
         ).order_by(HpcAllocation.requested_at.asc()).all():
-            self.refresh_allocation(allocation)
+            if allocation.id not in awaiting_release:
+                self.refresh_allocation(allocation)
         queue_deadline = _utc_now_naive() - timedelta(minutes=max(1, _env_int("HPC_LINK_QUEUED_REQUEST_TTL_MINUTES", 1440)))
         queued = HpcAllocation.query.filter_by(status="queued").order_by(HpcAllocation.requested_at.asc(), HpcAllocation.id.asc()).all()
         for allocation in queued:
+            if allocation.id in awaiting_release:
+                continue
             if allocation.requested_at <= queue_deadline:
                 allocation.status = "expired"
                 allocation.last_error = "The queued request expired before receiving an allocation."
+                db.session.commit()
+                continue
+            if not self._advisory_still_requested(allocation):
+                allocation.status = "cancelled"
+                allocation.last_error = "The advisory run or CPU profile is no longer active."
                 db.session.commit()
                 continue
             if allocation.purpose not in ALLOCATION_PURPOSES or not self.user_can_allocate(allocation.user, purpose=allocation.purpose):
@@ -568,6 +747,27 @@ class HpcAllocationService:
             if not self._can_start_next(config, allocation):
                 continue
             self._start_allocation(allocation, config)
+
+    @staticmethod
+    def _advisory_still_requested(allocation):
+        if allocation.purpose != "advisory":
+            return True
+        resources = json.loads(allocation.advisory_resources_json or "{}")
+        if resources.get("release_pending"):
+            return False
+        try:
+            if resources.get("model_profile") not in advisory_model_profiles():
+                return False
+        except ValidationError:
+            return False
+        if not allocation.session or not is_session_mutable(allocation.session):
+            return False
+        owner = resources.get("created_for_run")
+        if not owner:
+            return True
+        from database.advisory_models import AdvisoryRun
+        return AdvisoryRun.query.filter(AdvisoryRun.id == owner, AdvisoryRun.allocation_id == allocation.id,
+                                        AdvisoryRun.status.in_({"queued", "running"})).first() is not None
 
     @staticmethod
     def _awaiting_submission_confirmation(allocation: HpcAllocation) -> bool:
@@ -618,9 +818,17 @@ class HpcAllocationService:
                 "purpose": allocation.purpose,
             }
             client = self.client(config)
+            endpoint = "/api/apps/webhdp/sessions/requests"
+            if allocation.purpose == "advisory":
+                payload["advisory_resources"] = json.loads(allocation.advisory_resources_json)
+                payload["advisory_resources"].pop("created_for_run", None)
+                payload["advisory_resources"].pop("gateway_url", None)
+                endpoint = "/api/apps/webhdp/advisory/allocations"
             try:
-                response = client.post("/api/apps/webhdp/sessions/requests", payload, timeout=60)
+                response = client.post(endpoint, payload, timeout=60)
             except APIConnectionError as exc:
+                if allocation.purpose == "advisory" and exc.details.get("http_status") in {404, 405}:
+                    raise ValidationError("The configured HPC-Link gateway does not support advisory CPU allocations") from exc
                 if retry or exc.details.get("http_status") not in {404, 405}:
                     raise
                 # Older gateways understand only the unkeyed route. Record that
@@ -668,6 +876,7 @@ class HpcAllocationService:
         # Only a gateway that supports request identity can return a successful null.
         if (response is None and retry_missing
                 and _utc_now_naive() - allocation.partition_attempt_started_at >= SUBMISSION_RETRY_DELAY
+                and self._advisory_still_requested(allocation)
                 and self.user_can_allocate(allocation.user, purpose=allocation.purpose)):
             config = self.get_or_create_config()
             if config.enabled and (allocation.session_id is None or
@@ -675,10 +884,14 @@ class HpcAllocationService:
                 self._start_allocation(allocation, config, retry=True)
 
     def _cancel_remote_attempt(self, allocation: HpcAllocation) -> tuple[bool, str]:
-        if not allocation.remote_session_id:
+        if allocation.remote_session_id:
+            path = f"/api/apps/webhdp/sessions/{allocation.remote_session_id}"
+        elif allocation.purpose == "advisory" and self._awaiting_submission_confirmation(allocation):
+            path = f"/api/apps/webhdp/advisory/allocations/{self._submission_request_id(allocation)}"
+        else:
             return False, "No remote session was created for this attempt"
         try:
-            response = self.client().delete(f"/api/apps/webhdp/sessions/{allocation.remote_session_id}", timeout=30)
+            response = self.client().delete(path, timeout=40)
             if response and response.get("cancelled") is True:
                 return True, "Remote HPC-Link session cancelled"
             return False, "HPC-Link could not confirm cancellation."
@@ -706,6 +919,12 @@ class HpcAllocationService:
         if not cancelled:
             allocation.last_error = "HPC-Link could not confirm cancellation. The request still uses an allocation slot."
             allocation.partition_attempt_started_at = _utc_now_naive()
+            db.session.commit()
+            return False
+        if allocation.purpose == "advisory" and (
+                not self.user_can_allocate(allocation.user, purpose="advisory")
+                or not self._advisory_still_requested(allocation)):
+            allocation.status = "cancelled"
             db.session.commit()
             return False
         if next_index >= len(sequence):
@@ -742,6 +961,8 @@ class HpcAllocationService:
 
     def get_allocation_for_compute(self, public_id: str, user: User) -> HpcAllocation:
         allocation = self.get_allocation(public_id, user)
+        if allocation.purpose == "advisory":
+            raise ValidationError("This allocation is dedicated to advisory inference")
         self.require_allocation_access(user, purpose=allocation.purpose)
         if allocation.reservation_id and allocation.user_id != user.id:
             raise SecurityError("Only the account holding this reserved GPU claim can use it")
@@ -754,7 +975,10 @@ class HpcAllocationService:
             raise ValidationError("An active HPC allocation is required for this operation.")
         return allocation
 
-    def get_active_for_session(self, session_id: int, *, user_id: Optional[int] = None, purpose: str = "workflow") -> Optional[HpcAllocation]:
+    def get_active_for_session(self, session_id: int, *, user_id: Optional[int] = None, purpose: str = "workflow",
+                               model_profile: Optional[str] = None, min_remaining_seconds: int = 0) -> Optional[HpcAllocation]:
+        if purpose == "advisory" and not self.get_or_create_config().enabled:
+            return None
         now = _utc_now_naive()
         candidates = (
             HpcAllocation.query.filter(
@@ -771,6 +995,24 @@ class HpcAllocationService:
         if user_id is not None and (not actor or not self.user_can_allocate(actor, purpose=purpose)):
             return None
         for allocation in candidates:
+            if (purpose == "advisory") != (allocation.purpose == "advisory"):
+                continue
+            if purpose == "advisory":
+                if actor is None or allocation.user_id != actor.id:
+                    continue
+                resources = json.loads(allocation.advisory_resources_json or "{}")
+                if resources.get("release_pending"):
+                    continue
+                resources.pop("created_for_run", None)
+                original = resources.pop("gateway_url", None)
+                if original and original != (self.get_or_create_config().base_url or "").rstrip("/"):
+                    continue
+                if (resources.get("model_profile") not in advisory_model_profiles()
+                        or model_profile is not None and (resources["model_profile"] != model_profile
+                                                         or resources != advisory_resources(model_profile))):
+                    continue
+                if not allocation.expires_at or allocation.expires_at <= now + timedelta(seconds=min_remaining_seconds):
+                    continue
             if not allocation.user or not self.user_can_allocate(allocation.user, purpose=allocation.purpose):
                 continue
             if allocation.reservation_id is None:
@@ -790,10 +1032,13 @@ class HpcAllocationService:
         active = self.get_active_for_session(session_id, user_id=user.id, purpose=purpose)
         visible = active if active is not None and active.user_id == user.id else None
         if visible is None:
+            match_purpose = HpcAllocation.purpose == purpose
+            if purpose != "advisory":
+                match_purpose = or_(match_purpose, (HpcAllocation.purpose != "advisory") & HpcAllocation.reservation_id.is_not(None))
             visible = (HpcAllocation.query.filter(
                 HpcAllocation.session_id == session_id,
                 HpcAllocation.user_id == user.id,
-                or_(HpcAllocation.purpose == purpose, HpcAllocation.reservation_id.is_not(None)),
+                match_purpose,
             ).order_by(HpcAllocation.requested_at.desc(), HpcAllocation.id.desc()).first())
         status = visible.status if visible else None
         if status == "running" and visible is not active:
@@ -809,6 +1054,13 @@ class HpcAllocationService:
         }
 
     def _reservation_client(self, allocation: HpcAllocation, *, for_compute=True) -> HpcLinkClient:
+        if for_compute and getattr(allocation, "purpose", None) == "advisory":
+            db.session.refresh(allocation)
+            resources = json.loads(allocation.advisory_resources_json or "{}")
+            if resources.get("release_pending"):
+                raise ValidationError("This advisory allocation is being released")
+            if resources.get("model_profile") not in advisory_model_profiles():
+                raise ValidationError("This advisory model profile is disabled")
         if getattr(allocation, "reservation_id", None) is None:
             if for_compute and isinstance(allocation, HpcAllocation) and allocation.id is not None:
                 db.session.refresh(allocation)
@@ -825,12 +1077,13 @@ class HpcAllocationService:
         if for_compute:
             db.session.refresh(allocation)
             if allocation.status != "running" or not allocation.expires_at or allocation.expires_at <= _utc_now_naive():
-                raise ValidationError("This reserved GPU claim has ended")
+                raise ValidationError("This reserved HPC claim has ended")
             db.session.refresh(allocation.user)
+            self.require_allocation_access(allocation.user, purpose=allocation.purpose)
             if not is_session_mutable(allocation.session):
                 raise SecurityError("This read-only session cannot use an HPC allocation")
             if not allocation.reservation.enabled or not reservations.can_use(allocation.reservation, allocation.user):
-                raise SecurityError("Access to this reserved GPU is no longer enabled")
+                raise SecurityError("Access to this reserved HPC allocation is no longer enabled")
         return reservations.client_for(allocation.reservation)
 
     @serialize_registry("hpc-allocation-queue")
@@ -846,9 +1099,12 @@ class HpcAllocationService:
             raise SecurityError("This read-only session cannot use an HPC allocation")
         if allocation.session_id not in (None, int(session_id)):
             raise ValidationError("HPC allocation is already attached to another workflow session")
+        match = HpcAllocation.purpose == allocation.purpose
+        if allocation.purpose != "advisory":
+            match = or_(match, (HpcAllocation.purpose != "advisory") & HpcAllocation.reservation_id.is_not(None))
         if HpcAllocation.query.filter(
             HpcAllocation.session_id == int(session_id), HpcAllocation.status.in_(QUEUEABLE_ALLOCATION_STATES),
-            or_(HpcAllocation.purpose == allocation.purpose, HpcAllocation.reservation_id.is_not(None)), HpcAllocation.id != allocation.id,
+            match, HpcAllocation.id != allocation.id,
         ).first():
             raise OperationConflict("This upload session already has an HPC allocation")
         allocation.session_id = int(session_id)
@@ -868,6 +1124,8 @@ class HpcAllocationService:
                 return self.serialize_allocation(allocation)
         if self._awaiting_submission_confirmation(allocation):
             self._recover_submission(allocation, retry_missing=True)
+            if allocation.purpose == "advisory" and not allocation.remote_session_id and self._attempt_timed_out(allocation):
+                self._advance_partition_attempt(allocation)
         if not allocation.remote_session_id or allocation.status in TERMINAL_ALLOCATION_STATES:
             return self.serialize_allocation(allocation)
         previous_status = allocation.status
@@ -1067,10 +1325,17 @@ class HpcAllocationService:
         return response
 
     @serialize_registry("hpc-allocation-queue")
-    def release(self, allocation: HpcAllocation, *, protect_running: bool = False) -> Dict[str, Any]:
+    def release(self, allocation: HpcAllocation, *, protect_running: bool = False,
+                advance_queue: bool = True) -> Dict[str, Any]:
         db.session.refresh(allocation)
-        if protect_running and self.allocation_is_in_use(allocation):
+        if (protect_running or allocation.purpose == "advisory") and self.allocation_is_in_use(allocation):
             raise OperationConflict("Wait for this session's active run before releasing its HPC allocation.")
+        if allocation.purpose == "advisory" and allocation.status in QUEUEABLE_ALLOCATION_STATES:
+            resources = json.loads(allocation.advisory_resources_json or "{}")
+            if not resources.get("release_pending"):
+                resources["release_pending"] = True
+                allocation.advisory_resources_json = json.dumps(resources)
+                db.session.commit()
         if allocation.reservation_id is not None:
             from services.hpc_reservation_service import HpcReservationService
 
@@ -1078,17 +1343,24 @@ class HpcAllocationService:
             allocation.status = "released"
             allocation.released_at = allocation.released_at or _utc_now_naive()
             db.session.commit()
-            self.process_queue()
+            if advance_queue:
+                self.process_queue()
             return {"allocation": self.serialize_allocation(allocation), "remote": response}
         response: Dict[str, Any] = {"cancelled": False}
         if allocation.status in TERMINAL_ALLOCATION_STATES:
             return {"allocation": self.serialize_allocation(allocation), "remote": response}
-        if self._awaiting_submission_confirmation(allocation):
+        if allocation.purpose == "advisory" and self._awaiting_submission_confirmation(allocation):
+            key = self._submission_request_id(allocation)
+            response = self._advisory_release_client(allocation).delete(f"/api/apps/webhdp/advisory/allocations/{key}", timeout=40) or {}
+            if response.get("cancelled") is not True:
+                raise OperationConflict("HPC-Link has not confirmed release of the advisory request.")
+        elif self._awaiting_submission_confirmation(allocation):
             self._recover_submission(allocation)
             if not allocation.remote_session_id:
                 raise OperationConflict("HPC-Link has not confirmed the scheduler request. It still counts towards your limit.")
         if allocation.remote_session_id:
-            response = self.client().delete(f"/api/apps/webhdp/sessions/{allocation.remote_session_id}", timeout=30) or {}
+            client = self._advisory_release_client(allocation) if allocation.purpose == "advisory" else self.client()
+            response = client.delete(f"/api/apps/webhdp/sessions/{allocation.remote_session_id}", timeout=30) or {}
             if response.get("cancelled") is not True:
                 raise OperationConflict("HPC-Link could not confirm release. The allocation still counts towards your limit.")
         allocation.status = "released"
@@ -1100,7 +1372,8 @@ class HpcAllocationService:
             body="Your HPC allocation has been released.",
         )
         db.session.commit()
-        self.process_queue()
+        if advance_queue:
+            self.process_queue()
         return {"allocation": self.serialize_allocation(allocation), "remote": response}
 
     def execute_component(self, allocation: HpcAllocation, request_payload: Dict[str, Any]) -> Dict[str, Any]:

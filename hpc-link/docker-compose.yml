@@ -15,6 +15,7 @@ services:
     environment:
       - HPC_HOST=hpc-login.example.edu
       - HPC_USER=webhdp-user
+      - WEBHDP_ADVISORY_RUNTIME_ROOT=${WEBHDP_ADVISORY_RUNTIME_ROOT:-}
       - SSH_KEY_PATH=/run/secrets/ssh_key
       - SSH_KNOWN_HOSTS_PATH=/run/secrets/ssh_known_hosts
       - API_KEY=${API_KEY:-dev-only-local-api-key}

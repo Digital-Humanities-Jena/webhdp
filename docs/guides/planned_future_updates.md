@@ -1,8 +1,8 @@
 # Future Roadmap And Planned Updates
 
-This roadmap describes work beyond `v0.1.0-alpha.4`. For current capabilities,
+This roadmap describes work beyond `v0.1.0-alpha.5`. For current capabilities,
 see the [release notes](../../RELEASE_NOTES.md) and
-[upgrade guide](upgrade_alpha4.md).
+[upgrade guide](upgrade_alpha5.md).
 
 ## Planning Principles
 
@@ -218,31 +218,11 @@ Open work:
 - Record the active profile in `.hdpc` provenance.
 - Show users which profile produced a warning or blocking error.
 
-## Embedded Intelligence
+## Advisory Intelligence
 
-### LLM-Assisted Mapping, Structuring, And Workflows
+Alpha-5 introduces unattended, evidence-backed mapping for registered batch MSFs. Its local artifacts cover four bounded profiles. A separately enabled CPU model can propose source columns for unresolved fields. [Current advisory mapping workflow](advisory_intelligence.md)
 
-Planned outcome:
-- Add optional embedded intelligence to assist users with metadata mapping,
-  file grouping, MSF repair, controlled vocabulary suggestions, and workflow
-  planning.
-
-Design constraints:
-- AI assistance must remain advisory unless an operator explicitly enables
-  automation.
-- Users must be able to inspect, reject, and edit suggestions before they affect
-  publication state.
-- Prompts, model configuration, source context, and accepted suggestions should
-  be recorded when they influence metadata or workflow decisions.
-- Sensitive data and credentials must not be sent to external AI providers
-  unless the deployment policy explicitly allows it.
-
-Open work:
-- Define local versus remote model policies.
-- Add confidence, citation, and source-evidence fields to generated
-  suggestions.
-- Add regression fixtures for AI-assisted mapping so workflows remain
-  testable without relying on live model output.
+Future work includes evaluating new institutional layouts and adapters, authority matching for places and entities, file grouping, MSF repair, and contextual workflow help. Additional destinations or transformations need an explicit source contract, evidence checks, independently evaluated inputs and account permissions appropriate to the action.
 
 ## Human-In-The-Loop Design
 

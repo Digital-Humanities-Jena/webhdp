@@ -281,6 +281,21 @@ async def submit_webhdp_session_request(request: Request, payload: WebHdpSession
     return await hpc_application_service.create_webhdp_session(payload, get_request_user(request))
 
 
+@router.delete("/webhdp/advisory/allocations/{request_id}", response_model=SessionStopResponse)
+@limiter.limit("10/minute")
+async def cancel_advisory_allocation(request: Request, request_id: UUID):
+    return await hpc_application_service.cancel_advisory_request(str(request_id), get_request_user(request))
+
+
+@router.post("/webhdp/advisory/allocations", response_model=WebHdpSessionCreateResponse)
+@limiter.limit("5/minute")
+async def submit_advisory_allocation(request: Request, payload: WebHdpSessionCreateRequest):
+    """Versioned entry point so older gateways never silently ignore the CPU profile."""
+    if payload.purpose != "advisory":
+        raise HTTPException(status_code=422, detail="Expected an advisory CPU allocation")
+    return await hpc_application_service.create_webhdp_session(payload, get_request_user(request))
+
+
 @router.get("/webhdp/sessions/requests/{request_id}", response_model=WebHdpSessionCreateResponse | None)
 @limiter.limit("30/minute")
 async def get_webhdp_session_request(request: Request, request_id: UUID):

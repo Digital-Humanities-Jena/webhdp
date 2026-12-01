@@ -14,6 +14,7 @@ This documentation is organized by audience and task:
 ## Start Here
 
 - [Workflow guide](guides/workflows.md)
+- [Optional advisory metadata mapping](guides/advisory_intelligence.md)
 - [Prepare a 3D model for Zenodo Sandbox and run a live demonstration](guides/model_publication.md)
 - [Docker quickstart](guides/docker_quickstart.md)
 - [Complete workflow inventory](workflows/README.md)
@@ -24,9 +25,10 @@ This documentation is organized by audience and task:
 - [Zenodo account deep retrieval](guides/zenodo_account_retrieval.md)
 - [Zenodo OAI harvest](guides/zenodo_oai_harvest.md)
 - [Operations and setup guide](guides/operations_and_setup_guide.md)
-- [Upgrade to v0.1.0-alpha.4](guides/upgrade_alpha4.md)
+- [Upgrade to v0.1.0-alpha.5](guides/upgrade_alpha5.md)
 - [Historical alpha.3 upgrade guide](guides/upgrade_alpha3.md)
 - [HPC local-mode setup](guides/hpc_local_mode_setup.md)
+- [Advisory CPU runtime](guides/advisory_cpu_runtime.md)
 - [Run a live demo with a pre-reserved GPU](guides/prereserved_gpu_demo.md)
 - [Troubleshooting guide](guides/troubleshooting.md)
 - [Future roadmap and planned updates](guides/planned_future_updates.md)
@@ -63,7 +65,7 @@ This documentation is organized by audience and task:
 | Account security | Zenodo keys, encrypted storage, sharing, password changes, and recovery codes | [Zenodo API Keys](guides/zenodo_api_keys.md), [Security and Credentials](guides/security_and_credentials.md) |
 | Video guides | Accepted release recordings that show real, replayable workflows | [Release Walkthrough Videos](guides/video_guides/release_walkthroughs.md) |
 | Operations | Setup, environment, modes, admin runbook, and HPC local-mode setup | [Operations and Setup Guide](guides/operations_and_setup_guide.md), [HPC Local-Mode Setup](guides/hpc_local_mode_setup.md), [Troubleshooting Guide](guides/troubleshooting.md) |
-| Alpha upgrade | Database and worker upgrade, component pins, staging checks and restore | [Upgrade to v0.1.0-alpha.4](guides/upgrade_alpha4.md) |
+| Alpha upgrade | Database and worker upgrade, component pins, staging checks and restore | [Upgrade to v0.1.0-alpha.5](guides/upgrade_alpha5.md) |
 | Pre-reserved GPUs | Share one operator-held Slurm GPU job with named users and rehearse the public site | [Pre-reserved GPU demo](guides/prereserved_gpu_demo.md) |
 | Connected applications | Register an application, publish a pinned pipeline, and operate the Link worker | [WebHDP-Link integration](guides/webhdp_link.md), [WebHDP-Link deployment](guides/webhdp_link_deployment.md) |
 | Reference | System boundaries, API contracts, schemas, and shared vocabulary | [System Architecture](architecture/system_architecture.md), [WebHDP API Reference](api/webhdp_api_reference.md), [HDPC Schema](architecture/hdpc_schema.md) |
@@ -95,12 +97,13 @@ This documentation is organized by audience and task:
 | Local EDM validator | Managed local-edm-validator deployment, status metadata, validation report persistence, and troubleshooting | [Local EDM Validator](guides/local_edm_validator.md) |
 | Version detection | Batch record-resolution policy and global hash collision warnings | [Operations and Setup Guide](guides/operations_and_setup_guide.md), [WebHDP API Reference](api/webhdp_api_reference.md) |
 | User workflow | What the workflow does and why each step exists | [End-to-End User Guide](guides/end_to_end_user_guide.md) |
-| Future roadmap | Sustainability, architecture transition, interoperability, cloud transfer, embedded intelligence, multi-instance, human-in-the-loop, collections, and seeding plans | [Future Roadmap And Planned Updates](guides/planned_future_updates.md) |
+| Future roadmap | Sustainability, architecture transition, interoperability, cloud transfer, advisory mapping, multi-instance, human-in-the-loop, collections, and seeding plans | [Future Roadmap And Planned Updates](guides/planned_future_updates.md) |
 | Troubleshooting | Failure modes and recovery actions | [Troubleshooting Guide](guides/troubleshooting.md) |
 
 ## Workflow Shortcuts
 
-- [Workflow guide](guides/workflows.md): task map for publication, MSF QA, retrieval, credentials, import, operator, public-record, video walkthrough, and developer workflows
+- [Workflow guide](guides/workflows.md) covers publication, MSF QA, retrieval, credentials and import.
+- [Advisory Intelligence](guides/advisory_intelligence.md) covers registered source contracts, mapping decisions, CPU proposals and local artifacts.
 - [Complete Workflow Inventory](workflows/README.md): exhaustive coverage map for UI, API, background job, native pipeline, and operator-script workflows
 - [Workflow Source Surface Coverage](workflows/source-surface-coverage.md): audit checklist mapping frontend routes, backend route families, Celery tasks, native pipelines, and scripts to workflow documents
 - [End-to-End User Guide](guides/end_to_end_user_guide.md): the primary seven-step upload-to-submit workflow

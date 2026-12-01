@@ -12,7 +12,7 @@ from urllib.parse import urljoin
 
 import requests
 
-from exceptions import APIConnectionError, APITimeoutError, ValidationError
+from exceptions import APIConnectionError, APITimeoutError, AdvisoryWorkerDeadline, ValidationError
 
 logger = logging.getLogger(__name__)
 _service_tokens = {}
@@ -92,21 +92,32 @@ class HpcLinkClient:
         return str(payload)[:1000]
 
     def request(self, method: str, path: str, *, json: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
+        method = str(method or "GET").upper()
         url = self._url(path)
+        advisory_request = (method == "POST" and path.startswith("/api/apps/webhdp/sessions/")
+                            and path.endswith("/advisory/suggest"))
         try:
             response = requests.request(
-                method=str(method or "GET").upper(),
+                method=method,
                 url=url,
                 headers=self._headers(),
                 json=json,
                 timeout=float(timeout or self.timeout),
+                **({"allow_redirects": False} if method == "DELETE" or advisory_request else {}),
             )
         except requests.Timeout as exc:
             raise APITimeoutError(f"HPC-Link request timed out: {path}") from exc
         except requests.RequestException as exc:
             raise APIConnectionError(f"HPC-Link request failed: {path}") from exc
 
-        if response.status_code >= 400:
+        if advisory_request and response.status_code == 504:
+            try:
+                marker = response.json()
+            except ValueError:
+                marker = None
+            if marker == {"detail": {"code": "advisory_worker_deadline"}}:
+                raise AdvisoryWorkerDeadline("The CPU worker confirmed its proposal deadline.")
+        if response.status_code >= 400 or ((method == "DELETE" or advisory_request) and 300 <= response.status_code < 400):
             raise APIConnectionError(
                 f"HPC-Link returned HTTP {response.status_code}: {self._safe_error_text(response)}",
                 details={"http_status": response.status_code}

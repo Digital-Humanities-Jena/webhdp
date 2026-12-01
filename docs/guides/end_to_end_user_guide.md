@@ -145,6 +145,10 @@ Why this step is required:
 Proceed when:
 - XML preview is correct and validation is acceptable.
 
+### Optional advisory mapping
+
+In a batch session on an enabled site, open **Advisory Intelligence** in **Linked Metadata**. Choose the installed source contract, **Verified rules only**, and the required standards. The run can finish unattended. Inspect the per-profile coverage, then download ready local artifacts or the evidence manifest. Existing submission metadata remains under the submission workflow. [Advisory mapping walkthrough](advisory_intelligence.md)
+
 ## Step 6: Pipeline
 What you do:
 - Choose the processing pipeline for the selected files and metadata.

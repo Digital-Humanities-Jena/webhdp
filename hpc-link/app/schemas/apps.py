@@ -1,9 +1,10 @@
 """Schemas for HPC application gateway endpoints."""
 from datetime import datetime
+import re
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.security import validate_slurm_resource_token
 
@@ -314,6 +315,28 @@ class MarkerArtifactDownloadResponse(BaseModel):
     media_type: str
 
 
+class WebHdpAdvisoryResources(BaseModel):
+    """Supported one-slot CPU inference profiles."""
+    model_config = ConfigDict(extra="forbid")
+    model_profile: Literal["e4b", "26b"]
+    physical_cores: Literal[16]
+    memory_mb: Literal[16384, 40960]
+    cpu_constraint: str | None = Field(default=None, max_length=128)
+
+    @field_validator("cpu_constraint")
+    @classmethod
+    def validate_constraint(cls, value):
+        if value is not None and not all(re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", item) for item in value.split("|")):
+            raise ValueError("Invalid CPU feature constraint")
+        return value
+
+    @model_validator(mode="after")
+    def check_model_memory(self):
+        if self.memory_mb != {"e4b": 16384, "26b": 40960}[self.model_profile]:
+            raise ValueError("Memory does not match the advisory model profile")
+        return self
+
+
 class WebHdpSessionCreateRequest(BaseModel):
     """Create a reusable WebHDP component execution allocation."""
     request_id: UUID | None = None
@@ -327,6 +350,16 @@ class WebHdpSessionCreateRequest(BaseModel):
     cuda_module: Optional[str] = Field(default=None, min_length=1, max_length=64)
     webhdp_session_id: Optional[int] = None
     purpose: str = Field(default="workflow", min_length=1, max_length=32)
+    advisory_resources: WebHdpAdvisoryResources | None = None
+
+    @model_validator(mode="after")
+    def check_advisory_request(self):
+        if (self.purpose == "advisory") != (self.advisory_resources is not None):
+            raise ValueError("Advisory allocations require their resource profile")
+        if self.advisory_resources and (
+                not self.request_id or not self.partition or self.gpu_count != 0 or self.gpu_type or self.cuda_module):
+            raise ValueError("Advisory CPU allocations require a request ID, a CPU partition, and zero GPUs")
+        return self
 
     @field_validator("partition", "gpu_type", "cuda_module")
     @classmethod
@@ -370,6 +403,7 @@ class WebHdpSessionAdoptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reservation_id: UUID
     claim_id: UUID
+    advisory_resources: WebHdpAdvisoryResources | None = None
 
 
 class WebHdpSessionCreateResponse(BaseModel):

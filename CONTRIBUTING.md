@@ -23,10 +23,10 @@ The canonical product contract is documented in `README.md` and `docs/architectu
 
 ## Development Setup
 
-1. Install Git, Docker, Python 3.11, and Node.js 22.12 or newer.
+1. Install Git, Docker, Python 3.11, and the Node.js 22 LTS version selected by `.nvmrc` (22.13 or newer for the HPC-Link lint tools).
 2. Copy `.env.example` to `.env` and fill only local development values.
 3. Install backend dependencies:
-   - `uv sync --group dev`
+   - `uv sync --frozen --group dev`
 4. Install frontend dependencies:
    - `cd frontend && npm ci`
 5. If you work on HPC Link:

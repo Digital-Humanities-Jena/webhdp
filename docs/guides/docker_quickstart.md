@@ -4,121 +4,58 @@ This guide is the shortest supported path from a fresh clone to a local WebHDP
 instance. It is intended for new users who want to evaluate the alpha release on
 their own machine before reading the full operations guide.
 
-## Prerequisites
+## What to install
 
-- Git
-- Docker Engine or Docker Desktop with Docker Compose v2
-- At least 8 GB free disk space for images, session data, and test artifacts
-- A shell that can run `openssl`; use another secure random generator if
-  `openssl` is not available
+Use Docker Engine or Docker Desktop with Compose v2 and Python 3 for the local configuration helper. Allow at least 8 GB of free disk space for the images, working data and a small upload. The offline release kit contains Linux/amd64 images. Apple Silicon needs x86-64 container emulation. Existing installations should follow the [Alpha-5 upgrade guide](upgrade_alpha5.md).
 
-## 1. Clone The Repository
+## 1. Start from the offline release kit
+
+Verify the handoff's `SHA256SUMS` before extracting anything. The release handoff includes the exact tag for its four images and the import command. Extract the source archive, enter its top-level directory, and replace `<release-image-tag>` below with the tag in the handoff. The helper creates a private `.env` once. It generates independent signing, encryption and setup secrets without printing them.
+
+```bash
+python3 scripts/init_local_compose.py --offline --image-tag '<release-image-tag>'
+docker compose up -d --no-build --pull never --wait
+```
+
+This starts Redis, the backend, frontend, Celery worker and HPC queue service. State lives in project-scoped Docker volumes. The frontend listens on the loopback interface. The application and workers use an internal Docker network. Renderer, USDZ, external catalogues, HPC-Link and Advisory Intelligence require separate configuration. The offline stack supports local uploads, rules-only mapping and inspection of held evidence. Public catalogue verification and remote inference require a networked site installation.
+
+## 2. Build from a fresh source checkout
+
+A source build needs network access to acquire base images and locked dependencies. The connected installation builds natively on Linux/amd64 or Linux/arm64. The backend and rules worker can query the registered public catalogues. Provider accounts and a second repository are unnecessary.
 
 ```bash
 git clone https://github.com/Digital-Humanities-Jena/webhdp.git
 cd webhdp
+python3 scripts/init_local_compose.py
+docker compose build backend frontend
+docker compose pull redis
+docker compose up -d --no-build --pull never --wait
 ```
 
-## 2. Create Local Configuration
+For a release rehearsal, check out the commit shown in the release inventory before building. The installer writes its Compose file list into `.env`. Offline mode adds an internal network for the backend and workers and selects the kit's amd64 platform. Connected mode uses a standard Docker bridge and selects the native platform. Both modes use persistent Docker volumes and bind the browser port to loopback. Use `--port 18080` on the configuration helper if 8080 is occupied.
 
-```bash
-cp .env.example .env
-mkdir -p instance hdp-shared/sessions local_input local_output credentials
-```
+## 3. Complete first-time setup
 
-## Best-Practice Local Docker Setup
-
-Recommended default:
-
-- Use Docker Compose on the local machine instead of installing backend,
-  frontend, Redis, and worker dependencies directly on the host.
-- Start with `STORAGE_MODE=server_only`. This keeps browser uploads and session
-  data inside repository-local Docker mounts and avoids accidental access to
-  broad host folders.
-- Keep local renderer/USDZ services disabled for the first health check. Enable
-  them only after the basic workflow is healthy and the machine has enough CPU,
-  RAM, and disk.
-- Leave Zenodo, Dropbox, Google, SMTP, and HPC-Link credentials empty for the
-  first setup. Add credentials later through the UI or through local
-  deployment-only `.env` values.
-- Never commit `.env`, `credentials/`, `instance/`, `hdp-shared/`,
-  `local_input/`, or `local_output/`.
-- Use a unique `SETUP_BOOTSTRAP_TOKEN` for every local clone. Delete or rotate
-  it after setup if the machine is shared.
-- Treat `docker-compose.dev.yml` as a developer override, not as the default
-  first-time user path.
-
-Edit `.env` and set local development values:
-
-```dotenv
-FLASK_ENV=development
-SECRET_KEY=<generated_secret>
-CREDENTIAL_ENCRYPTION_KEY=<generated_credential_secret>
-SETUP_BOOTSTRAP_TOKEN=<generated_setup_token>
-FRONTEND_URL=http://localhost:8080
-PUBLIC_BASE_URL=http://localhost:8080
-CORS_ORIGINS=http://localhost:8080,http://127.0.0.1:8080
-WEBHDP_HTTP_PORT=8080
-STORAGE_MODE=server_only
-ENABLE_LOCAL_EDM_VALIDATION=false
-LOCAL_EDM_VALIDATOR_REQUIRED=false
-LOCAL_EDM_VALIDATOR_CONTINUE_ON_ERROR=true
-```
-
-Generate the three secret values with:
-
-```bash
-openssl rand -hex 32
-```
-
-Zenodo keys, Dropbox credentials, Google credentials, SMTP credentials, and
-HPC-Link settings are optional for this quickstart. Leave them empty unless you
-are deliberately testing those integrations.
-
-For a clean local setup, explicitly keep these optional values empty:
-
-```dotenv
-ZENODO_SANDBOX_API_KEY=
-ZENODO_API_KEY=
-DROPBOX_APP_KEY=
-DROPBOX_APP_SECRET=
-DROPBOX_REFRESH_TOKEN=
-GOOGLE_APPLICATION_CREDENTIALS=
-HPC_LINK_BASE_URL=
-HPC_LINK_API_KEY=
-```
-
-If a container cannot write to its bind mounts, assign access to the actual
-container identity. See [Docker directory permissions](../docker_deployment_guide.md#3-permissions--security-critical).
-
-## 3. Start WebHDP
-
-```bash
-docker compose up -d --build
-```
-
-Open the setup wizard:
-
-```text
-http://localhost:8080/setup?setup_token=<generated_setup_token>
-```
-
-Create the first administrator account, complete setup, and then log in.
-
-## 4. Verify The Instance
-
-Run:
+Open `http://127.0.0.1:8080/setup` (or your selected port). Read `SETUP_BOOTSTRAP_TOKEN` from the generated `.env` in a private local editor and enter it in the **Setup token** field. Create the first administrator, complete setup and sign in. Keep `.env` with the installation's protected backups. The signing and encryption secrets protect existing application data.
 
 ```bash
 docker compose ps
-curl http://localhost:8080/api/v1/health
+curl --fail http://127.0.0.1:8080/api/v1/health
 ```
 
-Expected result:
+The health response reports `data.features.advisory_intelligence` as `false`. To enable local mapping, set `WEBHDP_ADVISORY_ENABLED=true` and `COMPOSE_PROFILES=advisory` in the same `.env`. Leave `WEBHDP_ADVISORY_MODEL_PROFILES` empty. Repeat the same Compose `up` command. The API and advisory worker share the same session and database volumes.
 
-- `backend`, `frontend`, `worker`, and `redis` are running.
-- The health endpoint returns a successful JSON response.
-- The UI opens at `http://localhost:8080`.
+## 4. Try local mapping
+
+Create a ZIP from the **contents** of `test_data/workflow_fixtures/cases/root_stem_mixed`. For example, on a machine with Python 3, run this from the source directory.
+
+```bash
+python3 -m zipfile -c upload-fixture.zip test_data/workflow_fixtures/cases/root_stem_mixed/*
+```
+
+In the upload workflow, choose the ZIP and `test_data/workflow_fixtures/msf/workflow_minimal.csv`. Open the batch metadata mapping step, choose **Open advisory mapping**, the unbound source contract, and the target standards. Start local mapping, then download the evidence manifest. The worksheet has ten entries. Without a registered source binding all four target profiles remain on hold for all ten rows. The manifest contains a header followed by ten row records. For a connected trial with a verifiable record, set `WEBHDP_ADVISORY_CONTRACTS_FILE=/app/examples/advisory/contracts.json` in the same `.env`, recreate the services, then follow the two-row catalogue worksheet walkthrough. It uses a public record read and downloads the validated draft locally. With offline networking or an unavailable catalogue, that record remains on hold. [Catalogue example and optional CPU proposals](advisory_intelligence.md)
+
+Use the same directory and generated `.env` for `ps`, `logs`, `stop`, `start`, and `down`. A regular `down` retains data. The `--volumes` option deletes this installation’s named volumes. For a connected site with external services or host-mounted data, use the [Docker deployment guide](../docker_deployment_guide.md). The following optional service examples use the networked source Compose stack and its bind mounts. Provision those directories for the container user before starting that separate installation.
 
 ## 5. Optional Local Processing Services
 
@@ -180,46 +117,6 @@ LOCAL_EDM_VALIDATOR_CONTINUE_ON_ERROR=true
 
 The detailed runbook is [Local EDM Validator](local_edm_validator.md).
 
-## 7. First Test Workflow
+## Before updating
 
-Use the included sample data:
-
-- MSF: `test_data/workflow_fixtures/msf/workflow_minimal.csv`
-- Source ZIP fixture: create one from a fixture case such as
-  `test_data/workflow_fixtures/cases/root_stem_mixed/`
-
-In the UI, start a new upload workflow, choose the MSF-driven path, upload the
-sample files, complete MSF preflight, and continue to file review. This verifies
-that cloning, Docker startup, authentication, upload handling, session storage,
-and worker processing are connected.
-
-## 8. Routine Local Operations
-
-Use these commands for ordinary local operation:
-
-```bash
-docker compose ps
-docker compose logs --tail=200 backend worker frontend
-docker compose restart backend worker frontend
-docker compose down
-```
-
-For updates:
-
-```bash
-git pull
-docker compose build
-docker compose up -d
-```
-
-Before deleting a local clone, export or back up any sessions that matter from
-`hdp-shared/sessions` and the SQLite database under `instance/`.
-
-Local deployment is healthy enough for evaluation when:
-
-- the setup wizard completes
-- login works
-- `curl http://localhost:8080/api/v1/health` succeeds
-- a small upload reaches scanned state
-- the first test workflow can open records or continue to metadata review
-- optional services that are enabled also pass their Admin health checks
+Keep a backup of the database, complete session storage and the corresponding `.env`. The offline installation uses named Docker volumes. The networked source installation uses the mount locations configured in its Compose project. Follow the [Alpha-5 upgrade guide](upgrade_alpha5.md) before replacing an existing release.

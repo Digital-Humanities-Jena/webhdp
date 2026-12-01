@@ -20,6 +20,10 @@ class OperationConflict(AppException):
     error_code = "OPERATION_CONFLICT"
 
 
+class RegistryBusy(OperationConflict):
+    """A competing process holds the registry lock. The operation can be retried."""
+
+
 _held = ContextVar("registry_locks", default=frozenset())
 
 
@@ -54,7 +58,7 @@ def registry_lock(name):
         else:
             raise OperationConflict("Registry mutations are not supported on this database engine.")
         if not acquired:
-            raise OperationConflict("Another registry operation is in progress. Refresh its status before retrying.")
+            raise RegistryBusy("Another registry operation is in progress. Refresh its status before retrying.")
         yield
     finally:
         try:

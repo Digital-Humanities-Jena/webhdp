@@ -110,6 +110,7 @@ or changing executable surfaces so the macro workflow docs stay complete.
 | `/api/v1/docs/*` | [Public, Docs, And Profiles](public-docs-profiles.md) |
 | `/api/v1/public/*`, `/api/v1/profiles/*`, `/api/v1/oembed` | [Public, Docs, And Profiles](public-docs-profiles.md) |
 | `/api/v1/sessions/file`, `/api/v1/sessions/directory`, `/api/v1/sessions/tasks/*`, `/api/v1/sessions/upload-operations*`, `/api/v1/upload/stream` | [Publication, Upload, And MSF](publication-upload-msf.md) |
+| `/api/v1/sessions/<id>/advisory*` | [Advisory Intelligence](../guides/advisory_intelligence.md) |
 | `/api/v1/msf/*` | [Publication, Upload, And MSF](publication-upload-msf.md) |
 | `/api/v1/metadata/*`, `/api/v1/edm/*`, `/api/v1/templates/*`, `/api/v1/tools/metadata-normalizer/local`, `/api/v1/tools/output-preview/local` | [Metadata, Standards, And Templates](metadata-standards-templates.md) |
 | `/api/v1/pipelines/*`, `/api/v1/start-pipeline`, `/api/v2/platform-support`, `/api/v2/components*`, `/api/v2/pipelines*`, `/api/v2/runs/*`, `/api/v2/playground/*`, `/api/v1/tools/pipeline-preflight/local`, `/api/v1/tools/hdp-components/*` | [Pipelines, Components, And Playground](pipelines-components-playground.md), [3D HDP Component Lifecycle](3d-hdp-component-lifecycle.md), [3D Analysis And Processing Pipelines](3d-analysis-processing-pipelines.md) |

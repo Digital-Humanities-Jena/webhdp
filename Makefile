@@ -15,7 +15,7 @@ help:
 	@echo "  make local-edm-validator-setup  Clone/pin local EDM validator source"
 	@echo "  make local-edm-validator-verify Verify pinned local EDM validator source"
 	@echo "  make hdp-components-check Validate local HDP Component manifests"
-	@echo "  make compose-check      Validate development and production Compose files"
+	@echo "  make compose-check      Validate Compose profiles and advisory worker wiring"
 	@echo "  make devcontainer-check Build the Devcontainer image with configured features"
 	@echo "  make docs-check         Validate developer docs and docs catalog"
 	@echo "  make release-assets-check Validate curated release media/assets"
@@ -61,11 +61,7 @@ hdp-components-check:
 	uv run python scripts/validate_hdp_components.py
 
 compose-check:
-	@created_env=0; \
-	if [ ! -e .env ]; then cp .env.example .env; created_env=1; fi; \
-	trap 'if [ "$$created_env" -eq 1 ]; then rm -f .env; fi' EXIT; \
-	docker compose config --quiet; \
-	docker compose -f docker-compose.prod.yml config --quiet
+	./scripts/check_release_compose.sh
 
 devcontainer-check:
 	node -e "JSON.parse(require('fs').readFileSync('.devcontainer/devcontainer.json', 'utf8'))"

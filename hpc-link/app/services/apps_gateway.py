@@ -238,6 +238,7 @@ class _WebHdpSession:
     owner_username: str = ""
     reservation_id: str | None = None
     claim_id: str | None = None
+    advisory_resources: dict | None = None
 
 
 @dataclass
@@ -320,6 +321,7 @@ class HpcApplicationGatewayService:
                     owner_username=str(item.get("owner_username") or ""),
                     reservation_id=item.get("reservation_id"),
                     claim_id=item.get("claim_id"),
+                    advisory_resources=item.get("advisory_resources"),
                 )
             except (TypeError, ValueError):
                 continue
@@ -360,6 +362,7 @@ class HpcApplicationGatewayService:
                         "partition": session.partition,
                         "gpu_type": session.gpu_type,
                         "gpu_count": session.gpu_count,
+                        "advisory_resources": session.advisory_resources,
                         "duration_minutes": session.duration_minutes,
                         "time_limit": session.time_limit,
                         "job_id": session.job_id,
@@ -1900,18 +1903,25 @@ while true; do sleep 120; done
                 f"  module load {module_name}\n"
                 "fi\n"
             )
-        gres_line = ""
+        resources = session.advisory_resources or {}
+        cpus = resources.get("physical_cores", self._settings.webhdp_cpus_per_task)
+        memory_mb = resources.get("memory_mb", self._settings.webhdp_memory_mb)
+        scheduler_options = []
+        if resources:
+            scheduler_options.extend(["#SBATCH --nodes=1", "#SBATCH --ntasks=1", "#SBATCH --hint=nomultithread"])
+            if resources["cpu_constraint"]:
+                scheduler_options.append(f"#SBATCH --constraint={resources['cpu_constraint']}")
         if session.gpu_count > 0:
             gres = f"gpu:{session.gpu_count}"
             if session.gpu_type:
                 gres = f"gpu:{session.gpu_type}:{session.gpu_count}"
-            gres_line = f"#SBATCH --gres={gres}\n"
+            scheduler_options.append(f"#SBATCH --gres={gres}")
         return f"""#!/bin/bash
 #SBATCH --job-name=hpc-link-webhdp-{job_identity}
 #SBATCH --partition={session.partition}
-#SBATCH --cpus-per-task={self._settings.webhdp_cpus_per_task}
-#SBATCH --mem={self._settings.webhdp_memory_mb}M
-{gres_line.rstrip()}
+#SBATCH --cpus-per-task={cpus}
+#SBATCH --mem={memory_mb}M
+{chr(10).join(scheduler_options)}
 #SBATCH --time={session.time_limit}
 #SBATCH --output={session.remote_session_dir}/slurm-%j.out
 #SBATCH --error={session.remote_session_dir}/slurm-%j.err
@@ -1958,23 +1968,26 @@ while true; do sleep 120; done
             expires = datetime.fromtimestamp(int(job["end_time"]), timezone.utc)
             owner_uid = int(job["user_id"])
             allocated = dict(value.split("=", maxsplit=1) for value in job["tres_alloc_str"].split(","))
-            memory = re.fullmatch(r"(\d+)([KMGT]?)", allocated["mem"])
+            memory = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)", allocated["mem"])
             if memory is None:
                 raise ValueError("Unsupported memory unit")
             amount, unit = memory.groups()
-            memory_mb = int(amount) * {"": 1, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2}[unit]
+            memory_mb = float(amount) * {"": 1, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1024**2}[unit]
             partition, node = job["partition"], job["nodes"]
-            gpu_count, cpus = int(allocated["gres/gpu"]), int(allocated["cpu"])
+            gpu_count, cpus = int(allocated.get("gres/gpu", 0)), int(allocated["cpu"])
             gpu_types = [(key.removeprefix("gres/gpu:"), int(value)) for key, value in allocated.items()
                          if key.startswith("gres/gpu:") and int(value) > 0]
+            if "gres/gpu" not in allocated and gpu_types:
+                gpu_count = sum(count for _, count in gpu_types)
             gpu_type = gpu_types[0][0] if len(gpu_types) == 1 and gpu_types[0][1] == gpu_count else None
             if (int(allocated["node"]) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+", node)
                     or not re.fullmatch(r"[A-Za-z0-9_.-]+", partition)
-                    or gpu_count < 1 or cpus < 1 or memory_mb < 1 or submitted < 1 or owner_uid < 1
+                    or gpu_count < 0 or (gpu_count == 0 and not self._settings.webhdp_advisory_runtime_root)
+                    or cpus < 1 or memory_mb < 1 or submitted < 1 or owner_uid < 1
                     or started.timestamp() < submitted or expires <= datetime.now(timezone.utc)):
                 raise ValueError("Invalid or exhausted allocation")
         except (KeyError, ValueError, TypeError, OverflowError, AttributeError, OSError) as exc:
-            raise HTTPException(status_code=409, detail="Expected a running single-node allocation with an allocated GPU, CPU and memory") from exc
+            raise HTTPException(status_code=409, detail="Expected a running single-node allocation with CPU and memory") from exc
         return WebHdpReservationFacts(job_id=job_id, partition=partition, node_name=node, gpu_count=gpu_count,
                                       gpu_type=gpu_type, cpus=cpus, memory_mb=int(memory_mb),
                                       started_at=started, expires_at=expires), submitted, owner_uid
@@ -2080,6 +2093,31 @@ while true; do sleep 120; done
             gpu_type=facts.gpu_type, cpus=facts.cpus, memory_mb=facts.memory_mb,
         )
 
+    async def _check_advisory_reservation(self, facts: WebHdpReservationFacts, resources: dict) -> None:
+        if not self._settings.webhdp_advisory_runtime_root:
+            raise HTTPException(status_code=422, detail="Advisory inference is disabled on this gateway")
+        cores = resources["physical_cores"]
+        if facts.gpu_count or facts.cpus < cores or facts.memory_mb < resources["memory_mb"]:
+            raise HTTPException(status_code=422, detail="Reservation does not fit the advisory CPU profile")
+        if resources["cpu_constraint"]:
+            features, _, rc = await ssh_manager.run_command(
+                f"sinfo -h -n {shlex.quote(facts.node_name)} -o %b", timeout=10)
+            active_features = {item for line in features.splitlines() for item in line.split(",")}
+            if rc or not active_features.intersection(resources["cpu_constraint"].split("|")):
+                raise HTTPException(status_code=422, detail="Reservation node lacks the configured CPU feature")
+        # AllocTRES counts hardware threads on some clusters. Check distinct
+        # physical cores from inside a step with the same binding as inference.
+        probe = ("import os; from pathlib import Path; "
+                 "r=Path('/sys/devices/system/cpu'); "
+                 "print(len({tuple((r/f'cpu{c}'/'topology'/k).read_text().strip() "
+                 "for k in ('physical_package_id','core_id')) for c in os.sched_getaffinity(0)}))")
+        output, _, rc = await ssh_manager.run_command(
+            f"srun --jobid={shlex.quote(facts.job_id)} --overlap --ntasks=1 --nodes=1 --immediate=5 "
+            f"--cpus-per-task={cores} --threads-per-core=1 --cpu-bind=threads python3 -c {shlex.quote(probe)}",
+            timeout=15)
+        if rc or not output.strip().isdecimal() or int(output.strip()) != cores:
+            raise HTTPException(status_code=422, detail="Reservation cannot provide the requested physical cores")
+
     async def adopt_webhdp_session(self, request: WebHdpSessionAdoptRequest,
                                   actor: AuthenticatedUser) -> WebHdpSessionCreateResponse:
         reservation_id, claim_id = str(request.reservation_id), str(request.claim_id)
@@ -2090,11 +2128,16 @@ while true; do sleep 120; done
             if claim_id in reservation.closed_claims:
                 raise HTTPException(status_code=409, detail="This WebHDP claim was already detached")
             facts = await self._current_reservation_facts(reservation)
+            resources = request.advisory_resources.model_dump() if request.advisory_resources else None
+            if facts.gpu_count == 0 and resources is None:
+                raise HTTPException(status_code=422, detail="A CPU reservation requires an advisory profile")
             active = self._active_claim(reservation_id)
             if active is not None:
-                if active.claim_id != claim_id:
+                if active.claim_id != claim_id or active.advisory_resources != resources:
                     raise HTTPException(status_code=409, detail="This GPU reservation already has an active WebHDP claim")
                 return self._adopted_session_payload(active, facts)
+            if resources:
+                await self._check_advisory_reservation(facts, resources)
             session_id = str(uuid.uuid4())
             remote_dir = f"{self._settings.hpc_apps_root.rstrip('/')}/webhdp/sessions/{session_id}"
             duration_minutes = max(1, int((facts.expires_at - facts.started_at).total_seconds() / 60))
@@ -2104,7 +2147,7 @@ while true; do sleep 120; done
                 job_id=facts.job_id, remote_session_dir=remote_dir, remote_input_dir=f"{remote_dir}/inputs",
                 remote_output_dir=f"{remote_dir}/outputs", cuda_module=None, created_at=datetime.now(timezone.utc),
                 expires_at=facts.expires_at, status="running", owner_username=reservation.owner_username,
-                reservation_id=reservation_id, claim_id=claim_id,
+                reservation_id=reservation_id, claim_id=claim_id, advisory_resources=resources,
             )
             command = (f"umask 077; mkdir -p {shlex.quote(str(PurePosixPath(remote_dir).parent))} && "
                        f"mkdir {shlex.quote(remote_dir)} && "
@@ -2125,6 +2168,9 @@ while true; do sleep 120; done
         request: WebHdpSessionCreateRequest,
         actor: AuthenticatedUser,
     ) -> WebHdpSessionCreateResponse:
+        if request.advisory_resources and not self._settings.webhdp_advisory_runtime_root:
+            raise HTTPException(status_code=422, detail="Advisory inference is disabled on this gateway")
+        resources = request.advisory_resources.model_dump() if request.advisory_resources else None
         partition = request.partition or self._settings.webhdp_default_partition
         enforce_allocation_policy(
             actor,
@@ -2134,7 +2180,7 @@ while true; do sleep 120; done
             duration_minutes=request.duration_minutes,
         )
         request_id = str(request.request_id) if request.request_id else None
-        cuda_module = request.cuda_module or self._settings.webhdp_cuda_module
+        cuda_module = None if resources else request.cuda_module or self._settings.webhdp_cuda_module
         async with self._lock:
             closed = self._closed_webhdp_requests.get(request_id) if request_id else None
             if closed:
@@ -2145,7 +2191,8 @@ while true; do sleep 120; done
                 self._ensure_owner_access(existing.owner_username, actor)
                 if (existing.reservation_id is not None or existing.partition != partition
                         or existing.gpu_type != request.gpu_type or existing.gpu_count != request.gpu_count
-                        or existing.duration_minutes != request.duration_minutes or existing.cuda_module != cuda_module):
+                        or existing.duration_minutes != request.duration_minutes or existing.cuda_module != cuda_module
+                        or existing.advisory_resources != resources):
                     raise HTTPException(status_code=409, detail="This allocation request has different resource settings")
                 return self._ordinary_session_response(existing)
             session_id = request_id or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
@@ -2165,7 +2212,7 @@ while true; do sleep 120; done
                 cuda_module=cuda_module,
                 created_at=now,
                 expires_at=now + timedelta(minutes=request.duration_minutes),
-                owner_username=actor.username,
+                owner_username=actor.username, advisory_resources=resources,
             )
             if request_id:
                 self._webhdp_sessions[session_id] = session
@@ -2194,17 +2241,90 @@ while true; do sleep 120; done
                     self._save_webhdp_sessions_to_registry(required=True)
             raise
 
-        stdout, _, exit_code = await ssh_manager.run_command(f"sbatch --parsable {shlex.quote(script_path)}")
+        submit = f"sbatch --parsable {shlex.quote(script_path)}"
+        if resources:
+            # Write the scheduler receipt on Draco before returning it over SSH.
+            # Cancellation takes the same lock, including during a gateway restart.
+            submit = self._advisory_guard(session,
+                'test ! -e .closed && test ! -e .receipt && '
+                'sbatch --parsable hold_webhdp.sbatch > .receipt && cat .receipt')
+        stdout, _, exit_code = await ssh_manager.run_command(submit)
         if exit_code != 0:
             raise HTTPException(status_code=500, detail="Could not confirm the scheduler submission")
         job_id = self._extract_job_id(stdout)
         if not job_id:
             raise HTTPException(status_code=500, detail="Could not confirm the scheduler job ID")
         async with self._lock:
+            if request_id in self._closed_webhdp_requests:
+                raise HTTPException(status_code=409, detail="This allocation request was already released")
             session.job_id = job_id
             self._webhdp_sessions[session.session_id] = session
             self._save_webhdp_sessions_to_registry(required=bool(request_id))
         return self._ordinary_session_response(session)
+
+    @staticmethod
+    def _advisory_guard(session, operation):
+        directory = shlex.quote(session.remote_session_dir)
+        return (f"umask 077; mkdir -p {directory} && cd {directory} && "
+                f"flock -w 10 .submit.lock sh -c {shlex.quote(operation)}")
+
+    async def _recover_advisory_job(self, session, *, close=False):
+        if not session.advisory_resources or session.job_id:
+            return
+        command = ('touch .closed && ' if close else '') + (
+            'if [ ! -e .receipt ]; then echo unsubmitted; else cat .receipt; fi')
+        output, _, rc = await ssh_manager.run_command(self._advisory_guard(session, command), timeout=15)
+        if rc:
+            raise HTTPException(status_code=503, detail="Could not confirm the advisory submission")
+        if output.strip() == "unsubmitted":
+            return
+        match = re.fullmatch(r"([0-9]+)(?:;[^\s;]+)?", output.strip())
+        if match:
+            session.job_id = match.group(1)
+        else:
+            # The SSH process can die after Slurm accepted the job, before writing its ID.
+            # Search only this gateway account and the exact durable request name.
+            name = shlex.quote("hpc-link-webhdp-" + session.session_id)
+            user = shlex.quote(self._settings.hpc_user)
+            started = (session.created_at - timedelta(days=1)).date().isoformat()
+            current, _, rc = await ssh_manager.run_command(
+                f"squeue --noheader --user={user} --name={name} --format=%A", timeout=10)
+            no_live_job = rc == 0 and not current.strip()
+            if rc or no_live_job:
+                current, _, rc = await ssh_manager.run_command(
+                    f"sacct -X -n -P --user={user} --name={name} --starttime={started} --format=JobIDRaw", timeout=15)
+            if close and no_live_job and rc == 0 and not current.strip():
+                # The launch lock was fenced before both scheduler queries. No
+                # submit can still start and Slurm confirms no job to cancel.
+                return
+            ids = set(current.split())
+            if rc or len(ids) != 1 or not next(iter(ids)).isdigit():
+                raise HTTPException(status_code=409, detail="Slurm has not confirmed the advisory job identity")
+            session.job_id = ids.pop()
+        self._save_webhdp_sessions_to_registry(required=True)
+
+    async def cancel_advisory_request(self, request_id, actor):
+        async with self._lock:
+            session = self._webhdp_sessions.get(request_id)
+            if session:
+                self._ensure_owner_access(session.owner_username, actor)
+                if session.reservation_id or not session.advisory_resources:
+                    raise HTTPException(status_code=409, detail="This request does not own an advisory allocation")
+                await self._recover_advisory_job(session, close=True)
+            if not session or not session.job_id:
+                # A delayed create is prevented by the persisted tombstone. An in-flight
+                # prepare with no scheduler receipt is also fenced on the login node.
+                closed = self._closed_webhdp_requests.get(request_id)
+                if closed:
+                    self._ensure_owner_access(closed["owner_username"], actor)
+                else:
+                    closed = {"owner_username": actor.username, "job_id": ""}
+                    self._closed_webhdp_requests[request_id] = closed
+                self._webhdp_sessions.pop(request_id, None)
+                self._save_webhdp_sessions_to_registry(required=True)
+                return SessionStopResponse(session_id=request_id, job_id=closed["job_id"], cancelled=True,
+                                           message="Advisory allocation request closed")
+        return await self.stop_webhdp_session(request_id, actor)
 
     async def get_webhdp_session_request(self, request_id: str, actor: AuthenticatedUser) -> WebHdpSessionCreateResponse | None:
         async with self._lock:
@@ -2216,6 +2336,7 @@ while true; do sleep 120; done
             if session is None or session.reservation_id is not None:
                 return None
             self._ensure_owner_access(session.owner_username, actor)
+            await self._recover_advisory_job(session)
             return self._ordinary_session_response(session)
 
     @staticmethod
@@ -2236,6 +2357,26 @@ while true; do sleep 120; done
             expires_at=session.expires_at,
         )
 
+    def _advisory_job_filter(self, session):
+        name = shlex.quote("hpc-link-webhdp-" + session.session_id)
+        return f"--user={shlex.quote(self._settings.hpc_user)} --name={name}"
+
+    async def _webhdp_scheduler_state(self, session):
+        if not session.advisory_resources:
+            return await self._scheduler_state_for_job(session.job_id)
+        # Querying by name handles purged and recycled numeric job IDs.
+        output, _, rc = await ssh_manager.run_command(
+            f"squeue --noheader {self._advisory_job_filter(session)} --format='%A|%T|%R'", timeout=10)
+        if rc:
+            return "UNKNOWN", None
+        for line in output.splitlines():
+            parts = line.strip().split("|", 2)
+            if len(parts) != 3:
+                return "UNKNOWN", None
+            if parts[0] == session.job_id:
+                return parts[1], parts[2] or None
+        return "COMPLETED_OR_UNKNOWN", None
+
     async def get_webhdp_session_status(
         self,
         session_id: str,
@@ -2250,12 +2391,12 @@ while true; do sleep 120; done
             return await self._get_adopted_session_status(session, actor)
         if not session.job_id:
             raise HTTPException(status_code=409, detail="This allocation's scheduler submission is still unconfirmed")
-        scheduler_state, scheduler_reason = await self._scheduler_state_for_job(session.job_id)
+        scheduler_state, scheduler_reason = await self._webhdp_scheduler_state(session)
         if scheduler_state == "RUNNING":
             session.status = "running"
         elif scheduler_state in ("PENDING", "CONFIGURING", "COMPLETING"):
             session.status = "queued"
-        elif scheduler_state in TERMINAL_STATES:
+        elif scheduler_state in TERMINAL_STATES or (session.advisory_resources and scheduler_state == "COMPLETED_OR_UNKNOWN"):
             session.status = "finished"
         else:
             session.status = "unknown"
@@ -2596,13 +2737,19 @@ while true; do sleep 120; done
             f"python3 {shlex.quote(self._settings.webhdp_component_runner)}"
         )
 
+    @staticmethod
+    def _cpu_step_args(session: _WebHdpSession) -> str:
+        if not session.advisory_resources:
+            return ""
+        return f"--cpus-per-task={session.advisory_resources['physical_cores']} --threads-per-core=1 --cpu-bind=threads "
+
     async def _run_in_webhdp_allocation(self, session: _WebHdpSession, inner_cmd: str, *, timeout: int | float = 7200,
                                        stdin: str | None = None):
         if session.reservation_id is not None:
             return await self._run_in_adopted_allocation(session, inner_cmd, timeout, stdin=stdin)
         command = (
             f"srun --jobid={shlex.quote(session.job_id)} --overlap --ntasks=1 --nodes=1 "
-            f"bash -lc {shlex.quote(inner_cmd)}"
+            f"{self._cpu_step_args(session)}bash -lc {shlex.quote(inner_cmd)}"
         )
         options = {'stdin': stdin} if stdin is not None else {}
         return await ssh_manager.run_command(command, timeout=timeout, **options)
@@ -2646,7 +2793,7 @@ while true; do sleep 120; done
                 raise HTTPException(status_code=409, detail="This WebHDP reservation already has an active job step")
             self._active_webhdp_steps.add(session.session_id)
         command = (f"srun --jobid={shlex.quote(session.job_id)} --overlap --ntasks=1 --nodes=1 --immediate=15 "
-                   f"--job-name={shlex.quote(self._adopted_step_name(session))} bash -lc {shlex.quote(inner_cmd)}")
+                   f"--job-name={shlex.quote(self._adopted_step_name(session))} {self._cpu_step_args(session)}bash -lc {shlex.quote(inner_cmd)}")
         detached_marker = shlex.quote(session.remote_session_dir + "/.claim-detached")
         guarded = self._adopted_guard_command(session, f"test ! -e {detached_marker} || exit 76; exec {command}")
         try:
@@ -3418,9 +3565,10 @@ if __name__ == "__main__":
                 return await self._detach_webhdp_claim_locked(reservation, session.claim_id)
             if not session.job_id:
                 raise HTTPException(status_code=409, detail="This allocation's scheduler submission is still unconfirmed")
-            _, _, exit_code = await ssh_manager.run_command(f"scancel {shlex.quote(session.job_id)}", timeout=20)
+            filters = self._advisory_job_filter(session) + " " if session.advisory_resources else ""
+            _, _, exit_code = await ssh_manager.run_command(f"scancel {filters}{shlex.quote(session.job_id)}", timeout=20)
             if exit_code != 0:
-                scheduler_state, _ = await self._scheduler_state_for_job(session.job_id)
+                scheduler_state, _ = await self._webhdp_scheduler_state(session)
                 if scheduler_state not in TERMINAL_STATES | {"COMPLETED_OR_UNKNOWN"}:
                     return SessionStopResponse(session_id=session.session_id, job_id=session.job_id, cancelled=False,
                                                message="Slurm has not confirmed that the allocation ended")

@@ -1,0 +1,26 @@
+{
+  "figshare-access": {
+    "label": "Figshare worksheet with a designated access file",
+    "sources": [
+      {
+        "provider": "figshare",
+        "subject": "deposit",
+        "id_column": "Figshare item",
+        "bindings": {
+          "mods.record_identifier": "Figshare item",
+          "mods.title": "Deposit title",
+          "mods.mets_file_href": "Primary file URL"
+        },
+        "file_policy": {
+          "role": "access",
+          "by_record": {
+            "42": {
+              "10": "access",
+              "11": "preservation"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

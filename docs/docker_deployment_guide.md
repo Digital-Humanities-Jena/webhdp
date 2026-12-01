@@ -4,7 +4,7 @@ This document explains the multi-architecture Docker setup and the tiered Docker
 
 ## 0. Deployment Prerequisites
 
-Before running any deployment commands, ensure the following files are available on the server and configured correctly. For an existing installation, follow the [alpha.4 upgrade checklist](guides/upgrade_alpha4.md) for backup, migration and staging.
+Before running any deployment commands, ensure the following files are available on the server and configured correctly. For an existing installation, follow the [Alpha-5 upgrade checklist](guides/upgrade_alpha5.md) for backup, migration and staging.
 
 ### Files to Transfer
 Transfer the **entire project directory** to your server. The Docker build process requires the full source code context.
@@ -48,7 +48,7 @@ MAIL_TIMEOUT=5
 ```
 
 When using `SETUP_BOOTSTRAP_TOKEN`, start first-run setup from
-`https://hdp.example.org/setup?setup_token=<generated_setup_token>`. If the
+`https://hdp.example.org/setup` and enter the token in the **Setup token** field. If the
 frontend and backend are served from different origins, `CORS_ORIGINS` must
 include the frontend origin so browser preflight requests can send the setup
 authorization header.

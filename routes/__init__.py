@@ -4,6 +4,7 @@ from flask import Blueprint
 
 def register_routes(app):
     """Register all route blueprints"""
+    from .advisory_routes import advisory_bp
     from .admin_routes import admin_bp
     from .auth_routes import auth_bp
     from .institution_invitation_routes import institution_invitation_bp
@@ -35,6 +36,7 @@ def register_routes(app):
     app.register_blueprint(account_usage_bp, url_prefix="/api/v1/account")
     app.register_blueprint(institution_bp, url_prefix="/api/v1/institutions")
     app.register_blueprint(institution_invitation_bp, url_prefix="/api/v1/institutions")
+    app.register_blueprint(advisory_bp, url_prefix="/api/v1/sessions")
     app.register_blueprint(session_bp, url_prefix="/api/v1/sessions")
     app.register_blueprint(single_file_bp, url_prefix="/api/v1/sessions")
     app.register_blueprint(metadata_bp, url_prefix="/api/v1/metadata")

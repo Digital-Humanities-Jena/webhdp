@@ -114,6 +114,35 @@ def _operation_id(endpoint: str, method: str) -> str:
     return f"{method.lower()}_{normalized}"
 
 
+def _advisory_operation(endpoint: str, operation: dict[str, Any]) -> None:
+    responses = operation["responses"]
+    if endpoint == "advisory.create":
+        responses.pop("200")
+        responses["202"] = {"description": "Run queued, or the original run for this request key."}
+        operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {
+            "type": "object", "additionalProperties": False, "required": ["request_key", "contract", "profiles"],
+            "properties": {
+                "request_key": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$"},
+                "contract": {"type": "string", "description": "Installed contract ID from the session overview."},
+                "profiles": {"type": "array", "minItems": 1,
+                             "items": {"type": "string", "enum": ["edm", "crm", "mods", "zenodo"]}},
+                "model_profile": {"type": "string", "nullable": True, "enum": ["e4b", "26b", None]},
+            },
+        }}}}
+    if endpoint == "advisory.detail":
+        operation["parameters"] = [*operation.get("parameters", []),
+            {"in": "query", "name": "offset", "schema": {"type": "integer", "minimum": 0, "default": 0}},
+            {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}},
+        ]
+    if endpoint in {"advisory.artifact", "advisory.manifest"}:
+        media = (["application/x-ndjson"] if endpoint == "advisory.manifest"
+                 else ["application/json", "application/rdf+xml", "application/xml"])
+        responses["200"] = {"description": "Session-scoped downloadable file.",
+                            "content": {mime: {"schema": {"type": "string", "format": "binary"}} for mime in media}}
+    if endpoint in {"advisory.create", "advisory.artifact", "advisory.manifest"}:
+        responses["409"] = {"description": "Conflicting run or input revision, or output unavailable in this state."}
+
+
 def _build_spec() -> dict[str, Any]:
     os.environ.setdefault("SKIP_DB_CREATE_ALL", "1")
     os.environ.setdefault("WEBHDP_INLINE_TASKS", "true")
@@ -154,6 +183,8 @@ def _build_spec() -> dict[str, Any]:
                 operation["parameters"] = parameters
             if not _is_public(path):
                 operation["security"] = [{"bearerAuth": []}]
+            if rule.endpoint.startswith("advisory."):
+                _advisory_operation(rule.endpoint, operation)
             if path.startswith("/api/v1/link/"):
                 operation["description"] = "WebHDP-Link uses raw JSON successes and RFC 9457 Problem Details. See the complete OpenAPI 3.1 contract at /api/v1/link/openapi.json."
                 operation["responses"]["200"]["description"] = "See the dedicated WebHDP-Link contract for precise success status, response schema, and headers."

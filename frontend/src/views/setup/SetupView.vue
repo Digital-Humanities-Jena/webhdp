@@ -27,6 +27,10 @@
             It looks like this is your first time running WebHDP, or the system has been reset.
             We will detect the deployment mode, run lightweight checks, and create the first administrator.
           </p>
+          <label for="setup-token" class="block mt-4 text-sm font-medium text-gray-700">Setup token</label>
+          <input id="setup-token" v-model.trim="systemStore.setupToken" type="password" autocomplete="off"
+            spellcheck="false" class="mt-1 w-full rounded-md border border-gray-300 px-3 py-2" />
+          <p class="mt-1 text-sm text-gray-500">Enter the SETUP_BOOTSTRAP_TOKEN from your local configuration, or use an authenticated administrator session.</p>
           <div class="mt-6">
             <button
               @click="step = 2; runChecks()"
@@ -83,6 +87,7 @@
 
           <div v-if="checkError" class="mt-4 p-2 bg-red-50 text-red-700 text-sm rounded">
             {{ checkError }}
+            <button type="button" class="block font-medium underline" @click="step = 1">Return to setup</button>
           </div>
 
           <div v-if="mandatoryPreview.length" class="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3">
@@ -261,7 +266,6 @@ const runChecks = async () => {
     setupGuidance.value = data.setup_guidance || null
 
   } catch (err) {
-    console.error(err)
     checkError.value = err.message || "Failed to connect to backend check service."
     checks.renderer = false
     checks.blender = false
@@ -288,7 +292,6 @@ const startRenderTest = async () => {
       throw new Error("Render reported failure.")
     }
   } catch (err) {
-    console.error(err)
     renderError.value = err.response?.data?.error || err.message || "Render failed."
   } finally {
     rendering.value = false

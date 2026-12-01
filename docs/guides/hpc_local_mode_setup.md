@@ -314,8 +314,10 @@ ssh -N \
 Open:
 
 ```text
-http://localhost:8090/setup?setup_token=<generated_setup_token>
+http://localhost:8090/setup
 ```
+
+Enter the value of `SETUP_BOOTSTRAP_TOKEN` in the **Setup token** field.
 
 ## 8. Verify The Deployment
 

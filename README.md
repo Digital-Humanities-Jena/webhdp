@@ -7,7 +7,7 @@ Zenodo workflows, and generated EDM, CIDOC-CRM, JSON-LD, IIIF, and METS/MODS out
 Canonical source repository:
 `https://github.com/Digital-Humanities-Jena/webhdp`
 
-Release candidate `v0.1.0-alpha.4`
+[WebHDP v0.1.0-alpha.5](https://github.com/Digital-Humanities-Jena/webhdp/releases/tag/v0.1.0-alpha.5)
 
 ## What WebHDP Does
 
@@ -22,6 +22,7 @@ Core capabilities:
 - Guided session workflow from source files and MSF spreadsheets to records
 - Local `.hdpc` project state for record identity, provenance, and reruns
 - Metadata extraction, mapping, normalization, and validation
+- Optional unattended MSF mapping with field evidence and local metadata exports
 - EDM, CIDOC-CRM, JSON-LD, IIIF, and METS/MODS generation
 - Optional local EDM validation via a pinned external validator checkout
 - Optional 3D rendering and USDZ conversion services
@@ -36,6 +37,8 @@ Core capabilities:
 
 This is an alpha repository release. The most stable path is the predefined
 `render` pipeline and the low-resource `metadata_only` pipeline.
+
+**Advisory Intelligence is off by default.** Sites can enable rules-only mapping for EDM, physical-object CIDOC CRM, METS/MODS and Zenodo metadata. The batch workflow records the evidence for each verified or held field. CPU proposals require a separate site and session opt-in. The [two-row walkthrough](docs/guides/advisory_intelligence.md#try-the-included-worksheet) uses the included CSV and runs without an HPC account.
 
 The HPC-Link renderer path supports authenticated service accounts, allocation
 preflight, dependency staging, and downloads restricted to allocation outputs.
@@ -111,7 +114,7 @@ access. See the [integration and operator guide](docs/guides/webhdp_link.md),
 [three real processing examples](external_code/webhdp_link_examples/README.md).
 
 Existing installations should follow the
-[alpha.4 upgrade guide](docs/guides/upgrade_alpha4.md) before enabling these
+[Alpha-5 upgrade guide](docs/guides/upgrade_alpha5.md) before enabling these
 optional execution paths.
 
 ## Repository Layout
@@ -130,99 +133,26 @@ optional execution paths.
 
 ## Requirements
 
-For the simplest local Docker setup:
-
-- Git
-- Docker Engine or Docker Desktop with Docker Compose v2
-- At least 8 GB free disk space
-- A shell with `openssl` or another secure random generator
-
-For local development outside Docker:
-
-- Python managed with `uv`
-- Node.js 22, matching [.nvmrc](.nvmrc)
-- npm
+A new local installation needs Docker Engine or Docker Desktop with Compose, Python 3 for the configuration helper and at least 8 GB of free disk space. A source build also needs network access. The offline release kit supplies Linux/amd64 images. For native development, use Python with `uv`, Node.js 22 and npm.
 
 ## Get Started: Local Docker
 
-This is the shortest supported path for a fresh clone on a local machine.
+Start in the source directory from the `v0.1.0-alpha.5` tag or the extracted release archive. The GitHub release includes the source, the offline image kit and checksums. [Downloads](https://github.com/Digital-Humanities-Jena/webhdp/releases/tag/v0.1.0-alpha.5)
+
+For a **connected build from source**, run the following in a fresh installation directory.
 
 ```bash
-git clone https://github.com/Digital-Humanities-Jena/webhdp.git
-cd webhdp
-cp .env.example .env
-mkdir -p instance hdp-shared/sessions local_input local_output credentials
+python3 scripts/init_local_compose.py
+docker compose build backend frontend
+docker compose pull redis
+docker compose up -d --no-build --pull never --wait
 ```
 
-Generate three local secrets:
-
-```bash
-openssl rand -hex 32
-openssl rand -hex 32
-openssl rand -hex 32
-```
-
-Edit `.env` and set at least these values:
-
-```dotenv
-FLASK_ENV=development
-SECRET_KEY=<generated_secret>
-CREDENTIAL_ENCRYPTION_KEY=<generated_credential_secret>
-SETUP_BOOTSTRAP_TOKEN=<generated_setup_token>
-
-FRONTEND_URL=http://localhost:8080
-PUBLIC_BASE_URL=http://localhost:8080
-CORS_ORIGINS=http://localhost:8080,http://127.0.0.1:8080
-WEBHDP_HTTP_PORT=8080
-
-STORAGE_MODE=server_only
-ENABLE_LOCAL_EDM_VALIDATION=false
-LOCAL_EDM_VALIDATOR_REQUIRED=false
-LOCAL_EDM_VALIDATOR_CONTINUE_ON_ERROR=true
-
-ZENODO_SANDBOX_API_KEY=
-ZENODO_API_KEY=
-DROPBOX_APP_KEY=
-DROPBOX_APP_SECRET=
-DROPBOX_REFRESH_TOKEN=
-GOOGLE_APPLICATION_CREDENTIALS=
-HPC_LINK_BASE_URL=
-HPC_LINK_API_KEY=
-```
-
-Start WebHDP:
-
-```bash
-docker compose up -d --build
-```
-
-Open the first-run setup wizard:
-
-```text
-http://localhost:8080/setup?setup_token=<generated_setup_token>
-```
-
-Verify the stack:
-
-```bash
-docker compose ps
-curl http://localhost:8080/api/v1/health
-```
-
-Expected result:
-
-- `backend`, `frontend`, `worker`, and `redis` are running.
-- The health endpoint returns JSON successfully.
-- The UI opens at `http://localhost:8080`.
-
-For the expanded local installation guide, see
-[docs/guides/docker_quickstart.md](docs/guides/docker_quickstart.md).
+Open `http://127.0.0.1:8080/setup` and enter the value of `SETUP_BOOTSTRAP_TOKEN` from your private `.env` in the **Setup token** field. After setup, `curl --fail http://127.0.0.1:8080/api/v1/health` reports `data.features.advisory_intelligence` as `false`. For the **offline image kit**, follow the import, configuration and verification instructions in the [Docker quickstart](docs/guides/docker_quickstart.md).
 
 ## Optional Local Processing Services
 
-The default local Docker setup keeps compute-heavy processing conservative. On a
-capable workstation, local renderer/USDZ services and Docker-backed HDP
-Components can be enabled deliberately:
+On a workstation using the base `docker-compose.yml` deployment, local renderer/USDZ services and Docker-backed HDP Components can be enabled through the local processing profile. An existing installation should retain its Compose file list and volume mappings. [Deployment guide](docs/docker_deployment_guide.md)
 
 ```dotenv
 WEBHDP_DEPLOYMENT_MODE=local

@@ -49,3 +49,21 @@ def test_staging_cannot_publish_even_with_missing_database(monkeypatch, tmp_path
     assert result["success"] is False
     assert "disabled" in result["error"]
     http.post.assert_not_called()
+
+
+def test_release_does_not_forward_credentials_on_redirect(monkeypatch):
+    from requests import Response
+
+    redirect = Response()
+    redirect.status_code = 307
+    redirect.headers["Location"] = "https://replacement.invalid/drop"
+    redirect._content = b""
+    transport = Mock(return_value=redirect)
+    monkeypatch.setattr("services.hpc_link_client.requests.request", transport)
+    client = HpcLinkClient(base_url="https://original.invalid", token="opaque")
+    with pytest.raises(APIConnectionError):
+        client.delete("/api/apps/webhdp/sessions/held")
+    transport.assert_called_once()
+    request = transport.call_args.kwargs
+    assert request["method"] == "DELETE" and request["allow_redirects"] is False
+    assert request["url"] == "https://original.invalid/api/apps/webhdp/sessions/held"

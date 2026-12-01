@@ -355,6 +355,7 @@ def test_request_replaces_expired_running_allocation(monkeypatch):
 
 @pytest.fixture
 def queue_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEBHDP_ADVISORY_MODEL_PROFILES", "e4b,26b")
     from flask import Flask
     from flask_jwt_extended import JWTManager
     from database.database import db
@@ -789,3 +790,202 @@ def test_concurrent_queue_requests_cannot_overbook_account_limit(queue_workspace
         outcomes = list(workers.map(enqueue, [session.id for session in sessions]))
     assert outcomes.count("queued") == 1 and outcomes.count("rejected") == 3
     assert service._queued_count(user_id=user_id) == 1
+
+
+def test_advisory_cpu_profile_run_binding_and_release(queue_workspace, monkeypatch):
+    from unittest.mock import Mock
+    from database.database import db
+    from database.models import Session
+    from database.advisory_models import AdvisoryRun
+    from services.registry_lock import OperationConflict
+
+    app, service, (user, other) = queue_workspace
+    session = Session(user_id=user.id, session_dir="/tmp/cpu-run")
+    db.session.add(session)
+    db.session.flush()
+    run = AdvisoryRun(session_id=session.id, user_id=user.id, request_key="first", fingerprint="a" * 64,
+                      source_sha256="b" * 64, contract_id="v1", profiles=["edm"], model_profile="e4b")
+    db.session.add(run)
+    db.session.commit()
+    args = dict(user=user, session_id=session.id, purpose="advisory")
+    gateway = Mock()
+    expires = (datetime.utcnow() + timedelta(minutes=25)).isoformat() + "Z"
+    gateway.post.side_effect = lambda path, payload, **kw: {
+        "session_id": payload["request_id"], "job_id": "44", "status": "running", "expires_at": expires}
+    gateway.get.return_value = {"status": "running", "expires_at": expires}
+    gateway.delete.return_value = {"cancelled": True}
+    monkeypatch.setattr(service, "client", lambda *args: gateway)
+    monkeypatch.setenv("HPC_LINK_PARTITION_SEQUENCE", "gpu")
+    monkeypatch.setenv("WEBHDP_ADVISORY_CPU_PARTITIONS", "interactive,short")
+    monkeypatch.setenv("WEBHDP_ADVISORY_CPU_CONSTRAINT", "genoa|milan")
+    with pytest.raises(ValidationError, match="disabled"):
+        service.request_allocation(**args, payload={"model_profile": "e4b"})
+    app.config["ADVISORY_INTELLIGENCE_ENABLED"] = True
+    for invalid in ({"model_profile": "unknown"}, {"model_profile": "e4b", "gpu_count": 1},
+                    {"model_profile": "e4b", "partition": "gpu"}):
+        with pytest.raises(ValidationError):
+            service.request_allocation(**args, payload=invalid)
+    request = service.request_allocation(**args, payload={"model_profile": "e4b"}, advisory_run_id=run.id)
+    assert request["status"] == "running"
+    db.session.refresh(run)
+    allocation = db.session.get(HpcAllocation, run.allocation_id)
+    assert request["advisory_resources"]["created_for_run"] == run.id
+    path, body = gateway.post.call_args.args
+    assert path == "/api/apps/webhdp/advisory/allocations" and body["partition"] == "interactive"
+    assert body["gpu_count"] == 0 and body["gpu_type"] is None
+    assert body["advisory_resources"] == {"model_profile": "e4b", "physical_cores": 16,
+                                         "memory_mb": 16384, "cpu_constraint": "genoa|milan"}
+    again = service.request_allocation(**args, payload={"model_profile": "e4b"}, advisory_run_id=run.id)
+    assert again["allocation_id"] == request["allocation_id"]
+    assert service.get_active_for_session(session.id, user_id=user.id) is None
+    for profile, actor, seconds in (("26b", user, 0), ("e4b", other, 0), ("e4b", user, 3600)):
+        assert service.get_active_for_session(session.id, user_id=actor.id, purpose="advisory",
+                                              model_profile=profile, min_remaining_seconds=seconds) is None
+    assert service.get_active_for_session(session.id, user_id=user.id, purpose="advisory",
+                                          model_profile="e4b", min_remaining_seconds=60) is allocation
+    with pytest.raises(OperationConflict):
+        service.release(allocation)
+    with pytest.raises(OperationConflict):
+        service.request_allocation(**args, payload={"model_profile": "26b"})
+    run.status = "completed"
+    db.session.commit()
+    assert service.release(allocation, protect_running=True)["allocation"]["status"] == "released"
+    gateway.post.assert_called_once()
+    gateway.delete.assert_called_once()
+
+
+def test_advisory_old_gateway_and_cancelled_run_never_submit_other_profile(queue_workspace, monkeypatch):
+    from unittest.mock import Mock
+    from database.database import db
+    from database.models import Session
+    from database.advisory_models import AdvisoryRun
+    from exceptions import APIConnectionError
+    from services.registry_lock import OperationConflict
+
+    app, service, (user, _) = queue_workspace
+    app.config["ADVISORY_INTELLIGENCE_ENABLED"] = True
+    session = Session(user_id=user.id, session_dir="/tmp/cpu-old")
+    db.session.add(session)
+    db.session.flush()
+    run = AdvisoryRun(session_id=session.id, user_id=user.id, request_key="stopped", fingerprint="a" * 64,
+                      source_sha256="b" * 64, contract_id="v1", profiles=["mods"], model_profile="26b", status="cancelled")
+    db.session.add(run)
+    db.session.commit()
+    gateway = Mock()
+    gateway.post.side_effect = APIConnectionError("missing endpoint", details={"http_status": 404})
+    monkeypatch.setattr(service, "client", lambda *args: gateway)
+    args = dict(user=user, session_id=session.id, purpose="advisory", payload={"model_profile": "26b"})
+    with pytest.raises(OperationConflict, match="no longer eligible"):
+        service.request_allocation(**args, advisory_run_id=run.id)
+    assert HpcAllocation.query.count() == 0
+    gateway.post.assert_not_called()
+    result = service.request_allocation(**args)
+    assert result["status"] == "failed"
+    assert result["advisory_resources"]["memory_mb"] == 40960
+    assert "created_for_run" not in result["advisory_resources"]
+    gateway.post.assert_called_once()
+
+
+def test_advisory_cancel_after_lost_submit_fences_same_key(queue_workspace, monkeypatch):
+    from unittest.mock import Mock
+    from database.database import db
+    from database.models import Session
+    from exceptions import APITimeoutError
+    from services.registry_lock import OperationConflict
+
+    app, service, (user, _) = queue_workspace
+    app.config["ADVISORY_INTELLIGENCE_ENABLED"] = True
+    session = Session(user_id=user.id, session_dir="/tmp/cpu-uncertain")
+    db.session.add(session)
+    db.session.commit()
+    gateway = Mock()
+    gateway.post.side_effect = APITimeoutError("lost submit")
+    gateway.delete.side_effect = [{"cancelled": False}, {"cancelled": True}]
+    monkeypatch.setattr(service, "client", lambda *args: gateway)
+    result = service.request_allocation(user=user, session_id=session.id, purpose="advisory", payload={"model_profile": "e4b"})
+    assert result["awaiting_confirmation"]
+    row = HpcAllocation.query.filter_by(public_id=result["allocation_id"]).one()
+    with pytest.raises(OperationConflict):
+        service.release(row)
+    assert service._active_count(user_id=user.id) == 1
+    assert service.release(row)["allocation"]["status"] == "released"
+    key = gateway.post.call_args.args[1]["request_id"]
+    assert all(call.args == (f"/api/apps/webhdp/advisory/allocations/{key}",) for call in gateway.delete.call_args_list)
+
+def test_advisory_model_profile_policy(monkeypatch):
+    from services.hpc_allocation_service import advisory_model_profiles, advisory_resources
+
+    monkeypatch.setenv("WEBHDP_ADVISORY_MODEL_PROFILES", "e4b, e4b")
+    assert advisory_model_profiles() == ["e4b"]
+    assert advisory_resources("e4b")["memory_mb"] == 16384
+    with pytest.raises(ValidationError):
+        advisory_resources("26b")
+    monkeypatch.setenv("WEBHDP_ADVISORY_MODEL_PROFILES", "")
+    assert advisory_model_profiles() == []
+    with pytest.raises(ValidationError):
+        advisory_resources("e4b")
+    monkeypatch.delenv("WEBHDP_ADVISORY_MODEL_PROFILES")
+    assert advisory_model_profiles() == []
+    with pytest.raises(ValidationError):
+        advisory_resources("26b")
+    monkeypatch.setenv("WEBHDP_ADVISORY_MODEL_PROFILES", "e4b,unknown")
+    assert advisory_model_profiles() == []
+    with pytest.raises(ValidationError):
+        advisory_resources("e4b")
+
+
+def test_deleted_session_receipt_survives_and_releases_on_disabled_gateway(queue_workspace, monkeypatch):
+    from unittest.mock import Mock
+    from database.database import db
+    from database.models import AdvisoryRun, Session
+    from exceptions import APITimeoutError
+
+    app, service, (user, _) = queue_workspace
+    db.session.connection().exec_driver_sql("PRAGMA foreign_keys=ON")
+    assert db.session.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+    app.config["ADVISORY_INTELLIGENCE_ENABLED"] = True
+    config = service.get_or_create_config()
+    config.base_url = "https://original.invalid"
+    session = Session(user_id=user.id, session_dir="/tmp/deleted-advisory-session")
+    db.session.add(session)
+    db.session.flush()
+    run = AdvisoryRun(session_id=session.id, user_id=user.id, request_key="lost", fingerprint="a" * 64,
+                      source_sha256="b" * 64, contract_id="v1", profiles=["mods"], model_profile="e4b")
+    db.session.add(run)
+    db.session.commit()
+    run_id = run.id
+    gateway = Mock()
+    gateway.post.side_effect = APITimeoutError("lost scheduler response")
+    gateway.delete.side_effect = [APITimeoutError("receipt unavailable"), {"cancelled": True}]
+    monkeypatch.setattr(service, "client", lambda *args: gateway)
+    result = service.request_allocation(user=user, session_id=session.id, purpose="advisory",
+                                        payload={"model_profile": "e4b"}, advisory_run_id=run.id)
+    assert result["awaiting_confirmation"] and "gateway_url" not in result["advisory_resources"]
+    key = gateway.post.call_args.args[1]["request_id"]
+    assert "gateway_url" not in gateway.post.call_args.args[1]["advisory_resources"]
+    lease = HpcAllocation.query.filter_by(public_id=result["allocation_id"]).one()
+    HpcAllocationService._notify_allocation(service, lease, notification_type="hpc.allocation_queued",
+                                            title="CPU lease queued", body="A CPU lease is waiting.")
+    db.session.commit()
+    db.session.delete(session)
+    db.session.commit()
+    assert db.session.get(AdvisoryRun, run_id) is None
+    lease = HpcAllocation.query.filter_by(public_id=result["allocation_id"]).one()
+    assert lease.session_id is None and lease.status == "allocating"
+    config.enabled = False
+    config.base_url = "https://replacement.invalid"
+    app.config["ADVISORY_INTELLIGENCE_ENABLED"] = False
+    db.session.commit()
+    transport = Mock(return_value=gateway)
+    monkeypatch.setattr("services.hpc_allocation_service.HpcLinkClient", transport)
+    service.process_queue(cleanup_only=True)
+    transport.assert_not_called()
+    config.base_url = "https://original.invalid"
+    db.session.commit()
+    service.process_queue(cleanup_only=True)
+    assert lease.status == "allocating"
+    service.process_queue()
+    assert lease.status == "released"
+    transport.assert_called_with(base_url="https://original.invalid", token="")
+    assert all(call.args == (f"/api/apps/webhdp/advisory/allocations/{key}",) for call in gateway.delete.call_args_list)
+    assert gateway.delete.call_count == 2 and gateway.post.call_count == 1

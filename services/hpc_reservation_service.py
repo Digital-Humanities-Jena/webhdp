@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
+from flask import current_app
 from sqlalchemy import func
 
 from database.database import db
@@ -13,7 +14,8 @@ from database.models import (
     PlaygroundRun, Session, User,
 )
 from exceptions import APIConnectionError, APITimeoutError, ResourceNotFoundError, SecurityError, ValidationError
-from services.hpc_allocation_service import ACTIVE_ALLOCATION_STATES, _parse_datetime, _utc_now_naive
+from services.hpc_allocation_service import (ACTIVE_ALLOCATION_STATES, _parse_datetime, _utc_now_naive,
+                                             advisory_resources, advisory_partitions, validate_allocation_purpose)
 from services.registry_lock import OperationConflict, serialize_registry
 from services.session_access_service import is_session_mutable
 
@@ -35,7 +37,7 @@ class HpcReservationService:
     def _get(public_id):
         reservation = HpcReservation.query.filter_by(public_id=public_id).first()
         if reservation is None:
-            raise ResourceNotFoundError("GPU reservation not found")
+            raise ResourceNotFoundError("HPC reservation not found")
         return reservation
 
     @staticmethod
@@ -85,8 +87,10 @@ class HpcReservationService:
         if (payload.get("reservation_id") != gateway_id or not expires_at or not started_at
                 or started_at >= expires_at or not str(payload.get("job_id", "")).isdecimal()
                 or not payload.get("partition") or not payload.get("node_name")
-                or any(type(payload.get(key)) is not int or payload[key] < 1 for key in ("gpu_count", "cpus", "memory_mb"))):
-            raise ValidationError("HPC-Link did not return valid GPU reservation metadata")
+                or type(payload.get("gpu_count")) is not int or payload["gpu_count"] < 0
+                or (payload["gpu_count"] == 0 and not current_app.config.get("ADVISORY_INTELLIGENCE_ENABLED", False))
+                or any(type(payload.get(key)) is not int or payload[key] < 1 for key in ("cpus", "memory_mb"))):
+            raise ValidationError("HPC-Link did not return valid HPC reservation metadata")
         facts = {key: payload.get(key) for key in SCHEDULER_FIELDS}
         facts["job_id"] = str(facts["job_id"])
         return facts, expires_at
@@ -125,14 +129,17 @@ class HpcReservationService:
             result["has_active_claim"] = bool(active)
         return result
 
-    def list(self, *, user=None, admin=False):
+    def list(self, *, user=None, admin=False, purpose=None):
         query = HpcReservation.query
         if not admin:
             if not user or not user.is_verified or not self.allocations.user_can_allocate(user):
                 return []
             query = query.join(HpcReservationGrant).filter(HpcReservationGrant.user_id == user.id)
-        rows = [self._serialize(row, user=user, admin=admin)
-                for row in query.order_by(HpcReservation.created_at.desc()).all()]
+        reservations = query.order_by(HpcReservation.created_at.desc()).all()
+        if purpose:
+            reservations = [row for row in reservations
+                            if (json.loads(row.scheduler_json)["gpu_count"] == 0) == (purpose == "advisory")]
+        rows = [self._serialize(row, user=user, admin=admin) for row in reservations]
         db.session.commit()
         return rows
 
@@ -143,13 +150,13 @@ class HpcReservationService:
             raise ValidationError("Enter the HPC-Link reservation ID issued by the operator")
         label = self._label(payload.get("label"))
         if HpcReservation.query.filter_by(gateway_reservation_id=gateway_id).first():
-            raise OperationConflict("This GPU reservation is already registered")
+            raise OperationConflict("This HPC reservation is already registered")
         config = self.allocations.get_or_create_config()
         gateway_url = str(config.base_url or "").rstrip("/")
         response = self.allocations.client(config).get(f"{GATEWAY_RESERVATIONS}/{gateway_id}", timeout=10)
         facts, expires_at = self._facts(response, gateway_id)
         if response.get("status") != "available" or expires_at <= _utc_now_naive():
-            raise ValidationError("HPC-Link must report an available running GPU reservation")
+            raise ValidationError("HPC-Link must report an available running HPC reservation")
         row = HpcReservation(gateway_reservation_id=gateway_id, gateway_url=gateway_url, label=label,
                              scheduler_json=json.dumps(facts), expires_at=expires_at, created_by_id=actor.id)
         self._set_grants(row, payload.get("allowed_emails"))
@@ -175,13 +182,13 @@ class HpcReservationService:
     def claim(self, public_id, user, payload):
         reservation = self._get(public_id)
         purpose = payload.get("purpose", "workflow")
-        if purpose not in ("workflow", "playground"):
-            raise ValidationError("Select workflow or playground as the reservation purpose")
+        validate_allocation_purpose(purpose)
+        resources = advisory_resources(payload.get("model_profile")) if purpose == "advisory" else None
         if not self.can_use(reservation, user):
-            raise ResourceNotFoundError("GPU reservation not found")
+            raise ResourceNotFoundError("HPC reservation not found")
         session_id = payload.get("session_id")
         if type(session_id) is not int or session_id < 1:
-            raise ValidationError("Select an upload session for this GPU claim")
+            raise ValidationError("Select an upload session for this HPC claim")
         session = db.session.get(Session, session_id)
         if session is None or session.user_id != user.id:
             raise SecurityError("Choose an upload session that belongs to your account")
@@ -193,13 +200,17 @@ class HpcReservationService:
             existing = None
         if existing:
             if existing.user_id != user.id or existing.session_id != session.id:
-                raise OperationConflict("This GPU reservation already has an active claim")
+                raise OperationConflict("This HPC reservation already has an active claim")
+            existing_resources = json.loads(existing.advisory_resources_json or "null")
+            if resources != existing_resources:
+                raise OperationConflict("The existing claim has a different advisory resource profile")
             if existing.status == "allocating":
                 self.complete_claim(existing)
             return self.allocations.serialize_allocation(existing)
         if not reservation.enabled or self._observe(reservation) != "available":
-            raise OperationConflict("This GPU reservation is not currently available")
-        if HpcAllocation.query.filter(HpcAllocation.session_id == session_id,
+            raise OperationConflict("This HPC reservation is not currently available")
+        same_purpose = HpcAllocation.purpose == "advisory" if resources else HpcAllocation.purpose != "advisory"
+        if HpcAllocation.query.filter(HpcAllocation.session_id == session_id, same_purpose,
                                       HpcAllocation.status.in_({"queued", *ACTIVE_ALLOCATION_STATES})).first():
             raise OperationConflict("Release the upload session's current HPC allocation first")
         config = self.allocations.get_or_create_config()
@@ -207,7 +218,15 @@ class HpcReservationService:
                 or self.allocations._active_count(user_id=user.id) >= config.max_active_allocations_per_user):
             raise OperationConflict("The active HPC allocation limit has been reached")
         facts = json.loads(reservation.scheduler_json)
+        if resources:
+            if (facts["gpu_count"] or facts["partition"] not in advisory_partitions()
+                    or facts["cpus"] < resources["physical_cores"] or facts["memory_mb"] < resources["memory_mb"]
+                    or (reservation.expires_at - _utc_now_naive()).total_seconds() <= 60):
+                raise ValidationError("Reservation does not fit the advisory CPU profile or is about to expire")
+        elif facts["gpu_count"] == 0:
+            raise ValidationError("Choose an advisory profile to claim a CPU reservation")
         row = HpcAllocation(user_id=user.id, session_id=session.id, reservation=reservation, purpose=purpose,
+                            advisory_resources_json=json.dumps(resources) if resources else None,
                             status="allocating", requested_partition=facts["partition"], requested_gpu_type=facts["gpu_type"],
                             requested_gpu_count=facts["gpu_count"], remote_job_id=facts["job_id"], node_name=facts["node_name"],
                             expires_at=reservation.expires_at,
@@ -223,13 +242,17 @@ class HpcReservationService:
             allocation.status = "expired"
             db.session.commit()
             return
-        if not reservation.enabled or not self.can_use(reservation, allocation.user):
-            allocation.last_error = "Access to this GPU claim is no longer enabled"
+        if (not reservation.enabled or not self.can_use(reservation, allocation.user)
+                or not self.allocations.user_can_allocate(allocation.user, purpose=allocation.purpose)
+                or not self.allocations._advisory_still_requested(allocation)):
+            allocation.last_error = "Access to this HPC claim is no longer enabled"
             db.session.commit()
             return
         payload = {"reservation_id": reservation.gateway_reservation_id, "claim_id": allocation.public_id}
+        if allocation.advisory_resources_json:
+            payload["advisory_resources"] = json.loads(allocation.advisory_resources_json)
         try:
-            response = self.client_for(reservation).post("/api/apps/webhdp/sessions/adopt", payload, timeout=15)
+            response = self.client_for(reservation).post("/api/apps/webhdp/sessions/adopt", payload, timeout=40)
             session_id = response.get("session_id", "")
             root = PurePosixPath(response.get("remote_session_dir") or "")
             input_dir = response.get("input_dir")
@@ -239,7 +262,7 @@ class HpcReservationService:
                     or str(response.get("job_id")) != allocation.remote_job_id or not isinstance(session_id, str)
                     or not OPAQUE_ID.fullmatch(session_id) or not root.is_absolute() or ".." in root.parts
                     or input_dir != str(root / "inputs") or output_dir != str(root / "outputs") or not expires_at):
-                raise ValidationError("HPC-Link did not confirm the reserved GPU claim")
+                raise ValidationError("HPC-Link did not confirm the reserved HPC claim")
             allocation.remote_session_id = session_id
             allocation.remote_session_dir = str(root)
             allocation.remote_input_dir, allocation.remote_output_dir = input_dir, output_dir
@@ -248,25 +271,33 @@ class HpcReservationService:
             allocation.scheduler_state = "RUNNING"
             allocation.status = "running"
             allocation.last_error = None
-        except (APIConnectionError, APITimeoutError, ValidationError):
+        except (APIConnectionError, APITimeoutError, ValidationError) as exc:
+            if (allocation.purpose == "advisory" and isinstance(exc, APIConnectionError)
+                    and exc.details.get("http_status") in (400, 403, 404, 422)):
+                allocation.status = "failed"
+                allocation.last_error = str(exc)
+                db.session.commit()
+                return
             # A timed-out response may have created the lease. Retry with the same ID.
-            allocation.last_error = "HPC-Link has not confirmed this GPU claim. Refresh to retry or release access."
+            allocation.last_error = "HPC-Link has not confirmed this HPC claim. Refresh to retry or release access."
         db.session.commit()
 
     def detach(self, allocation):
         if allocation.status == "released":
             return {"cancelled": False, "detached": True}
-        for model in (PipelineRun, PlaygroundRun):
-            if model.query.filter(model.session_id == allocation.session_id,
-                                  model.status.in_({PipelineRunStatus.PENDING, PipelineRunStatus.RUNNING})).first():
-                raise OperationConflict("Wait for the upload session's run to finish before releasing GPU access")
+        if allocation.purpose != "advisory":
+            for model in (PipelineRun, PlaygroundRun):
+                if model.query.filter(model.session_id == allocation.session_id,
+                                      model.status.in_({PipelineRunStatus.PENDING, PipelineRunStatus.RUNNING})).first():
+                    raise OperationConflict("Wait for the upload session's run to finish before releasing HPC access")
         reservation = allocation.reservation
         path = f"{GATEWAY_RESERVATIONS}/{reservation.gateway_reservation_id}/claims/{allocation.public_id}"
         try:
-            response = self.client_for(reservation).delete(path, timeout=20)
+            client = self.allocations._advisory_release_client(allocation) if allocation.purpose == "advisory" else self.client_for(reservation)
+            response = client.delete(path, timeout=20)
         except APIConnectionError as exc:
             if exc.details.get("http_status") == 409:
-                raise OperationConflict("HPC-Link is still running work for this GPU claim") from exc
+                raise OperationConflict("HPC-Link is still running work for this HPC claim") from exc
             raise
         if response.get("detached") is not True or response.get("cancelled") is not False:
             raise ValidationError("HPC-Link did not confirm that access was released")

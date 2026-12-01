@@ -2,6 +2,7 @@
 
 *.glb binary
 datasets/quick-publication/*.zip binary
+examples/advisory/holwick-assets.zip binary
 *.jpg binary
 *.png binary
 *.xlsx binary

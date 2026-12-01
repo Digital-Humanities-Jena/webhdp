@@ -66,6 +66,10 @@ class APITimeoutError(AppException):
     user_message = "External service request timed out"
 
 
+class AdvisoryWorkerDeadline(APITimeoutError):
+    """The gateway confirmed that the bounded CPU worker stopped without a result."""
+
+
 class SessionError(AppException):
     """Raised when session is invalid or expired"""
 

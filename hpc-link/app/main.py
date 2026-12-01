@@ -14,7 +14,7 @@ from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from app.config import get_settings
 from app.security import auth_store, get_api_key, get_request_user, require_admin_user
 from app.ssh_manager import ssh_manager
-from app.routers import health, hpc, terminal, files, jobs, apps, auth, admin
+from app.routers import health, hpc, terminal, files, jobs, apps, auth, admin, advisory
 from app.limiter import limiter
 
 # Configure structured logging
@@ -53,6 +53,8 @@ def _upload_body_limit_for_path(settings, method: str, path: str) -> int | None:
         return max(1, int(settings.upload_pi3_max_body_bytes))
     if method == "POST" and path.startswith("/api/apps/marker/sessions/") and path.endswith("/documents"):
         return max(1, int(settings.upload_marker_max_body_bytes))
+    if method == "POST" and path.startswith("/api/apps/webhdp/sessions/") and path.endswith("/advisory/suggest"):
+        return 256 * 1024
     if method == "POST" and path == "/api/apps/webhdp/components/test":
         return max(1, int(settings.webhdp_component_test_max_body_bytes))
     return None
@@ -209,6 +211,7 @@ def create_app() -> FastAPI:
     app.include_router(hpc.router, prefix="/api", dependencies=[Depends(get_api_key)])
     app.include_router(files.router, prefix="/api", dependencies=[Depends(get_api_key)])
     app.include_router(apps.router, prefix="/api", dependencies=[Depends(get_api_key)])
+    app.include_router(advisory.router, prefix="/api", dependencies=[Depends(get_api_key)])
     app.include_router(admin.router, prefix="/api")
 
     # Routers with mixed/custom auth (HTTP vs WebSocket)

@@ -81,21 +81,21 @@ describe('system store', () => {
     }, undefined)
   })
 
-  it('captures a setup token from the URL and sends it on setup-only requests', async () => {
+  it('sends the entered token on setup requests without persisting it', async () => {
     mocked.api.post.mockResolvedValue({ data: { ok: true } })
-    window.history.pushState({}, '', '/setup?setup_token=url-token-123')
     const store = useSystemStore()
+    store.setupToken = 'entered-token'
 
     await store.checkHealth()
     await store.createAdmin({ email: 'admin@example.com', password: 'secret' })
 
     const expectedConfig = {
       headers: {
-        'X-Setup-Token': 'url-token-123',
+        'X-Setup-Token': 'entered-token',
       },
     }
-    expect(store.setupToken).toBe('url-token-123')
-    expect(window.sessionStorage.getItem('setup_token')).toBe('url-token-123')
+    expect(store.setupToken).toBe('entered-token')
+    expect(window.sessionStorage.getItem('setup_token')).toBeNull()
     expect(mocked.api.post).toHaveBeenNthCalledWith(1, '/setup/check', undefined, expectedConfig)
     expect(mocked.api.post).toHaveBeenNthCalledWith(2, '/setup/create-admin', {
       email: 'admin@example.com',

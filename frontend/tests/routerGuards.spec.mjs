@@ -131,7 +131,8 @@ describe('router pipeline author guard', () => {
 
     const route = await navigateTo('/dashboard?setup_token=bootstrap-token')
 
-    expect(route.fullPath).toBe('/setup?setup_token=bootstrap-token')
+    expect(route.fullPath).toBe('/setup')
+    expect(systemStore.setupToken).toBe('bootstrap-token')
   })
 
   it('allows documentation routes while setup is incomplete', async () => {

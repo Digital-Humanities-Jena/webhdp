@@ -226,6 +226,22 @@ DOCS_CATALOG: List[DocEntry] = [
         rel_path="guides/webhdp_link.md",
     ),
     DocEntry(
+        doc_id="advisory-intelligence",
+        title="Advisory Intelligence for Batch Metadata",
+        category="workflows",
+        audience="all",
+        description="Configure source contracts, run unattended mapping, and inspect held fields and local exports.",
+        rel_path="guides/advisory_intelligence.md",
+    ),
+    DocEntry(
+        doc_id="advisory-cpu-runtime",
+        title="Install the Advisory CPU Runtime",
+        category="operations",
+        audience="operator",
+        description="Provision model tiers, verify CPU binding, and reuse Slurm reservations.",
+        rel_path="guides/advisory_cpu_runtime.md",
+    ),
+    DocEntry(
         doc_id="model-publication",
         title="Prepare a 3D Model for Zenodo Sandbox",
         category="workflows",
@@ -552,6 +568,15 @@ DOCS_CATALOG: List[DocEntry] = [
         audience="operator",
         description="Deployment, setup, runbook, and release readiness checklist.",
         rel_path="guides/operations_and_setup_guide.md",
+        sort_order=40,
+    ),
+    DocEntry(
+        doc_id="upgrade-alpha5",
+        title="Upgrade WebHDP to v0.1.0-alpha.5",
+        category="operations",
+        audience="operator",
+        description="Plan storage, migrate existing sessions, qualify advisory mapping and rehearse rollback.",
+        rel_path="guides/upgrade_alpha5.md",
         sort_order=40,
     ),
     DocEntry(

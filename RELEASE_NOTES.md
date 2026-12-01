@@ -1,5 +1,26 @@
 # WebHDP Release Notes
 
+## 0.1.0-alpha.5 - 2026-12-01
+
+### Advisory Intelligence
+
+- Batch **Linked Metadata** can map a selected metadata source file to EDM RDF/XML, physical-object CIDOC CRM RDF/XML, METS/MODS XML and Zenodo metadata JSON. The feature starts disabled. Sites can enable rules-based mapping without HPC-Link, a model download or a Zenodo account. [Advisory Intelligence guide](docs/guides/advisory_intelligence.md)
+- Each row shows verified values, optional omissions and held fields. Download ready metadata files and a run-wide evidence manifest. File-based exports require independent evidence linking the uploaded asset to the catalogue record. Downloads recheck the catalogue and asset. Zenodo publication remains a separate action.
+- Supported mappings include Cooper Hewitt physical objects, Met Open Access images, single-file Zenodo records for METS/MODS and Figshare datasets for Zenodo metadata. The CIDOC CRM profile preserves qualified production-place wording, such as “possibly Siena,” as a note on the production event. Run the current profile to download updated artifacts from earlier CRM work.
+- Sites can explicitly enable Gemma E4B or 26B-A4B through HPC-Link and Slurm for suggestions on unresolved fields. An authorized session owner can request suggestions using operator-approved worksheet columns. The worker supports compatible named reservations, checkpoints completed proposals and retries smaller batches on the same lease after a confirmed timeout. Unavailable inference leaves verified local results available. [CPU runtime and recovery](docs/guides/advisory_cpu_runtime.md)
+- The included *Holwick Settlement* exercise uses a licensed 3D model, thumbnail and two-row worksheet. A connected rules-only run yields one local metadata file and holds the unresolved row. The offline exercise demonstrates held results and the evidence manifest. [Try the example](docs/guides/advisory_intelligence.md#try-the-included-worksheet)
+
+### Standards and validation
+
+- New IIIF exports use the Presentation 4.0 release candidate. WebHDP places 3D models in Scenes, timed audio in Timelines, and images or timed video in Canvases. Previously validated manifests remain available for finalized records. [LOD profiles and limits](docs/lod-generation-reliability.md)
+- The managed Europeana EDM validator uses the July 2026 EDM schema and records its schema version and build in validation results. Sites can enable optional Europeana 3D fields. [Local EDM validator](docs/guides/local_edm_validator.md)
+
+### Installation and upgrades
+
+- The local setup helper generates a private environment file, preserves it on repeat runs and binds WebHDP to loopback. Enter the bootstrap token in the masked setup field.
+- The offline Linux/amd64 kit includes the backend, frontend, optional HPC-Link gateway and Redis. It starts with image pulls disabled. Connected AMD64 and ARM64 installations can build from source. [Docker quickstart](docs/guides/docker_quickstart.md)
+- All installations require the Alpha-5 database migration. It adds persistent mapping runs, row-level results and an optional CPU profile on allocations. [Upgrade and rollback guide](docs/guides/upgrade_alpha5.md)
+
 ## 0.1.0-alpha.4 - 2026-11-19
 
 ### Account setup and institution workspaces

@@ -434,6 +434,23 @@ Record explorer notes:
 | GET | `/<session_id>/batch-operations` | Yes | Session view | List recorded native batch tasks for the session |
 | GET | `/<session_id>/batch-operations/<task_id>` | Yes | Session view | Poll a native batch task including stored history fallback |
 
+### Optional advisory runs
+
+All paths below are relative to `/api/v1/sessions/<session_id>/advisory` and require a WebHDP session user's JWT. The namespace returns 404 when the site switch is off.
+
+| Method | Path | Access and result |
+| --- | --- | --- |
+| GET | (base) | Session viewers can list installed contracts, profiles, permitted tiers and the 20 most recent runs. |
+| POST | `/runs` | Managers of mutable sessions provide `contract`, `profiles` and `request_key`. The API returns 202 and the run ID. Optional `model_profile` requires the session owner, HPC access and an enabled tier. |
+| GET | `/runs/<run_id>` | Session-scoped run summary, row coverage and page of evidence. Pass `offset` (default 0) and `limit` (default 25, maximum 100). |
+| POST | `/runs/<run_id>/cancel` | Managers of mutable sessions cancel active work. Release receipts are reconciled asynchronously. |
+| GET | `/runs/<run_id>/manifest` | Terminal run evidence as a downloadable JSON Lines file. |
+| GET | `/runs/<run_id>/rows/<position>/<profile>/artifact` | Download a ready local artifact from a completed run. Use the zero-based row position from the detail response. Source and asset checks run again before download. |
+
+Run responses expose `mapping_outcomes` by local profile outcome and a separate `proposal_summary`. Read both when consuming completed runs unattended. After a confirmed CPU worker timeout, `proposal_summary.confirmed_deadlines` counts those events and `proposal_summary.batch_limit` gives the reduced maximum entries per request on that run’s existing lease. The contract list exposes approved model headers, target-specific restrictions and `model_policy_sha256` for eligible owners. For a new CPU run, POST the displayed digest with `model_profile`. Omitting the digest returns 400. A changed policy returns 409 and requires fetching and confirming the current list. Empty or absent lists permit rules-only runs. Download returns 409 when current catalogue facts, access, independent file association or source revision cannot confirm stored content. A manifest records what the original run observed.
+
+Profile IDs are `edm`, `crm`, `mods` and `zenodo`. Omit `model_profile` or send JSON null for rules only. A matching request key and revision return the original run. A key collision across revisions, another active run, and a premature manifest download return 409. A row without an artifact for the requested profile returns 404. [Request example](webhdp_api_examples.md#run-a-session-advisory-mapping)
+
 ## 9. Upload Streaming API (`/api/v1/upload`)
 
 | Method | Path | Auth | Access | Purpose |

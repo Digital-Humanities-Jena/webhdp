@@ -88,7 +88,7 @@ services:
       - OEMBED_FRAME_ANCESTORS=${OEMBED_FRAME_ANCESTORS:-'self'}
       - NGINX_CLIENT_MAX_BODY_SIZE=${NGINX_CLIENT_MAX_BODY_SIZE:-50G}
     ports:
-      - "${WEBHDP_HTTP_PORT:-8080}:80"
+      - "${WEBHDP_HTTP_BIND:+${WEBHDP_HTTP_BIND}:}${WEBHDP_HTTP_PORT:-8080}:80"
     depends_on:
       backend:
         condition: service_healthy
@@ -179,7 +179,7 @@ services:
 
   # Redis Message Broker
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: redis-server --appendonly yes --appendfsync everysec
     restart: unless-stopped
     volumes:
@@ -260,6 +260,12 @@ services:
           memory: 512M
         reservations:
           memory: 256M
+
+  advisory-worker:
+    extends:
+      service: worker
+    profiles: [advisory]
+    command: [python, -m, flask, --app, app, advisory, work]
 
   hpc-queue:
     build:

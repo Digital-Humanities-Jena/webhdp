@@ -1,6 +1,7 @@
 """Application configuration using pydantic-settings."""
 from functools import lru_cache
 import json
+from pathlib import PurePosixPath
 from typing import Annotated
 
 from pydantic import Field, field_validator
@@ -38,6 +39,7 @@ class Settings(BaseSettings):
     default_time_limit: str = "00:10:00"
 
     # Application gateway defaults
+    webhdp_advisory_runtime_root: str | None = None
     vllm_binary: str = "/srv/hpc-link/apps/vllm/venv/bin/vllm"
     vllm_base_port: int = 18000
     vllm_max_tokens: int = 512
@@ -79,7 +81,7 @@ class Settings(BaseSettings):
 
     # API
     api_title: str = "HPC Link API"
-    api_version: str = "0.1.0-alpha.4"
+    api_version: str = "0.1.0-alpha.5"
     api_key: str | None = None  # If set, requires X-API-Key header
     legacy_api_key_auth_enabled: bool = False
     cors_origins: Annotated[list[str], NoDecode] = [
@@ -115,6 +117,15 @@ class Settings(BaseSettings):
     legacy_api_key_allowed_gpu_types: Annotated[list[str], NoDecode] = []
     legacy_api_key_max_duration_minutes: int = 10080
     legacy_api_key_max_gpu_count: int = 16
+
+    @field_validator("webhdp_advisory_runtime_root")
+    @classmethod
+    def validate_advisory_root(cls, value):
+        if not value:
+            return None
+        if not PurePosixPath(value).is_absolute() or "\x00" in value:
+            raise ValueError("The advisory runtime root must be an absolute compute-node path")
+        return value
 
     @field_validator(
         "cors_origins",

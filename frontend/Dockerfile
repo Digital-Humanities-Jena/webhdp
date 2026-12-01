@@ -1,5 +1,5 @@
 # Stage 1: Build Vue App
-FROM node:22-alpine AS build-stage
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build-stage
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -33,7 +33,7 @@ ENV VITE_LEGAL_COMPLAINT_AUTHORITY_ADDRESS=${VITE_LEGAL_COMPLAINT_AUTHORITY_ADDR
 RUN npm run build
 
 # Stage 2: Serve with Nginx
-FROM nginx:stable-alpine AS production-stage
+FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 AS production-stage
 COPY --from=build-stage /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 ENV OEMBED_FRAME_ANCESTORS="'self'"

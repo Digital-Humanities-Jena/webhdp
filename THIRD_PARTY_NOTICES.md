@@ -10,6 +10,10 @@ Python, Node.js, Docker image, and system packages are resolved from their respe
 
 The frontend build publishes the Google Draco glTF decoder and Binomial Basis Universal transcoder from the pinned Three.js package. Their Apache 2.0 license texts ship with the frontend under `/model-decoders/`. [Draco license](https://github.com/google/draco/blob/gltf_2.0_draco_extension/LICENSE) · [Basis Universal license](https://github.com/BinomialLLC/basis_universal/blob/v1_60/LICENSE)
 
+## Optional advisory CPU runtime
+
+The runtime installer fetches the selected Google Gemma 4 checkpoint from a pinned upstream revision and checks its SHA-256 digest. The E4B and 26B-A4B model cards identify Apache 2.0 as their license. Operators separately install the MIT-licensed llama.cpp runtime. Model weights and runtime binaries are provisioned on cluster storage. Keep the corresponding upstream notices with any local redistribution. [E4B model card](https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/blob/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/README.md) · [26B-A4B model card](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/blob/d1c082be9cf3c8a514acf63b8761f4b41935842e/README.md) · [llama.cpp license](https://github.com/ggml-org/llama.cpp/blob/a28feb45892a417176f5c3665c786715aff3c12a/LICENSE)
+
 ## Local EDM Validator
 
 The local EDM validator source is not vendored in this repository. WebHDP uses a pinned external checkout from:
@@ -62,6 +66,8 @@ for the exact eight-record inventory and source links.
 ## Fixtures
 
 Root fixtures and `test_data/workflow_fixtures/` media-like files are synthetic generated/minimized WebHDP fixtures. They are intended for scanner, setup, and onboarding tests, not as cultural-heritage sample data.
+
+The Advisory Intelligence example distributes two unmodified files from *Holwick Settlement* by Altogether Archaeology, licensed under Creative Commons Attribution 4.0 International. The public dataset credits Jost Hobic of Cotswold Archaeology and M. J. Gill of Avon Valley Archaeology Society for 3D processing. [Source, licence and file checksums](examples/advisory/README.md)
 
 ## Documentation Media
 

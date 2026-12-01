@@ -4,36 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-if [[ -f .env ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source .env
-  set +a
-fi
+# Use release fixtures; test switches can be supplied in the invoking environment.
+export PYTHON_DOTENV_DISABLED=1
 
 enabled() {
   [[ "${1:-}" =~ ^(1|true|yes|on)$ ]]
-}
-
-compose_config_quiet() {
-  local created_env=0
-
-  if [[ ! -f .env ]]; then
-    cp .env.example .env
-    created_env=1
-    echo "Using temporary .env copied from .env.example for Docker Compose config validation."
-  fi
-
-  set +e
-  docker compose "$@" config --quiet
-  local rc=$?
-  set -e
-
-  if [[ "$created_env" -eq 1 ]]; then
-    rm -f .env
-  fi
-
-  return "$rc"
 }
 
 echo "==> Developer documentation catalog"
@@ -81,36 +56,12 @@ echo "==> HPC-Link backend tests"
 echo "==> HPC-Link frontend lint/build/audit"
 (cd hpc-link/frontend && npm run lint && npm run build && npm audit --omit=dev --audit-level=moderate)
 
-echo "==> Docker Compose base validation"
-compose_config_quiet
-
-echo "==> Docker Compose production validation"
-compose_config_quiet -f docker-compose.prod.yml
-
-echo "==> Docker Compose model publication overlay validation"
-compose_config_quiet -f docker-compose.prod.yml -f docker-compose.model-publication.yml
-
-echo "==> Docker Compose local EDM validator overlay validation"
-compose_config_quiet -f docker-compose.yml -f docker-compose.edm-validator.yml
-
-echo "==> Docker Compose model publication with local EDM validator validation"
-LOCAL_EDM_VALIDATOR_URL=http://local-edm-validator:8080 \
-compose_config_quiet -f docker-compose.prod.yml -f docker-compose.model-publication.yml -f docker-compose.edm-validator.yml
-
-echo "==> Docker Compose HPC overlay validation"
-compose_config_quiet -f docker-compose.yml -f docker-compose.hpc.yml
-
-echo "==> Docker Compose WebHDP-Link overlay validation"
-WEBHDP_LINK_PUBLIC_BASE_URL=https://api.example.invalid \
-FRONTEND_URL=https://webhdp.example.invalid \
-WEBHDP_LINK_HPC_WAIT_SECONDS=2400 \
-HPC_LINK_PARTITION_ATTEMPT_TIMEOUT_SECONDS=1200 \
-WEBHDP_LINK_STOP_GRACE_SECONDS=7200 \
-compose_config_quiet -f docker-compose.prod.yml -f docker-compose.webhdp-link.yml
+echo "==> Docker Compose release profiles"
+make compose-check
 
 if enabled "${CHECK_RELEASE_IMAGES:-false}" || [[ "${FLASK_ENV:-}" = "production" ]]; then
   echo "==> Production image tag validation"
-  uv run python scripts/check_release_images.py
+  uv run python scripts/check_release_images.py --env-file .env.example
 fi
 
 if enabled "${RUN_DEVCONTAINER:-false}"; then
@@ -143,6 +94,7 @@ uv run python -m py_compile \
 
 echo "==> Shell script syntax check"
 bash -n scripts/release_check.sh
+bash -n scripts/check_release_compose.sh
 bash -n scripts/scheduled_backup.sh
 bash -n scripts/pre_update.sh
 bash -n scripts/build_images.sh

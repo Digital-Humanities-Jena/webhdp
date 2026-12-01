@@ -33,6 +33,7 @@ instance/*
 *.db-journal
 *.zip
 !datasets/quick-publication/*.zip
+!examples/advisory/holwick-assets.zip
 *.tar
 *.tar.gz
 *.tgz

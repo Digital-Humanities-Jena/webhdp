@@ -3,7 +3,7 @@
 [WebHDP on GitHub](https://github.com/Digital-Humanities-Jena/webhdp) is the
 canonical public repository. Publishing a commit and tag does not deploy
 WebHDP. Use the [deployment guide](docs/docker_deployment_guide.md) and the
-[alpha.4 upgrade checklist](docs/guides/upgrade_alpha4.md) for that separate
+[Alpha-5 upgrade checklist](docs/guides/upgrade_alpha5.md) for that separate
 operation.
 
 ## Review the release tree
@@ -24,52 +24,37 @@ operation.
    the API references after route or schema changes. Update the
    [documentation index](docs/README.md) for changed operator/user workflows.
 
-### Review the untagged alpha.4 candidate
+### Review the Alpha-5 candidate
 
-- Start with the tracked file list from `git ls-files`. Add explicitly
-  reviewed source files. For alpha.4 these include guided account setup and
-  account usage, institution invitations and workspace requests, email
-  verification, the 3D tutorial and dataset picker, the four application
-  migrations after alpha.3, companion tests, the managed EDM validator
-  resource patch, and the alpha.4 guide.
-- Keep the untracked research files under `scripts/component_verification/`
-  and their streaming test in the research checkout. Host-specific Link
-  rehearsal and evidence-capture scripts, their continuation test, local
-  credentials and SMTP, Zenodo, and Slurm evidence belong in the private
-  staging workspace.
-- Copy the reviewed file list to an isolated candidate directory. Record a
-  SHA-256 inventory there and run the release checker from that directory
-  against fresh staging state and the locked dependencies. This process works
-  on untagged source and does not require repository publication. Record the
-  test results and distinguish external staging gates from local acceptance.
-- Add the release date to `CITATION.cff` when the candidate is published.
+- Start from the intended tracked release tree. Include the advisory migration,
+  session API and worker, mapping profiles, CPU allocation and recovery code,
+  gateway runtime installer, frontend and operator guides. Keep site overlays,
+  runtime installations, evidence from real jobs and accounts, and rollback
+  inventories in private operator storage.
+- Check all changes since the last published release, including changes to the
+  EDM validator and IIIF generation already on the main branch. Review commit
+  messages, introduced objects and media as well as the final working tree.
+- Run the release checks against the exact candidate with locked dependencies
+  and isolated configuration. Verify both the default feature-off path and
+  the optional worker configuration. Exercise storage, migration, restoration,
+  an authenticated rules-only run, and CPU lease recovery on the target
+  installation during its separate rollout.
+- Record the verified commit and image digests privately for the operator.
+  Add the release date to `CITATION.cff` when the version is published.
 
 ## Verify
 
-From the repository root:
+For the combined gate, install the locked dependencies from the candidate source directory. Use Python 3.11, uv, Node 22 LTS, npm, Git, Make and Docker Compose. The optional validator setup fetches its pinned public revision and schema into the current checkout.
 
 ```sh
-uv sync --group dev
-uv run pytest
-uv run python scripts/check_openapi_fresh.py
-make compose-check release-assets-check hpc-link-test devcontainer-check
+uv sync --frozen --group dev
+(cd frontend && npm ci && npx playwright install chromium firefox)
+(cd hpc-link/frontend && npm ci)
+bash scripts/setup_local_edm_validator.sh
+CI=1 UV_FROZEN=1 RUN_E2E=1 VERIFY_LOCAL_EDM_VALIDATOR=1 CHECK_RELEASE_IMAGES=1 bash scripts/release_check.sh
 ```
 
-Then run frontend and gateway checks:
-
-```sh
-(cd frontend && npm ci && npm run test:unit && npm run build && npm run test:e2e && npm audit --omit=dev --audit-level=moderate)
-(cd hpc-link/frontend && npm ci && npm run lint && npm run build && npm audit --omit=dev --audit-level=moderate)
-```
-
-`scripts/release_check.sh` provides the combined check. The extended checks
-require Docker, Playwright browsers, and a correctly configured isolated
-runtime:
-
-```sh
-RUN_E2E=true RUN_DEVCONTAINER=true VERIFY_LOCAL_EDM_VALIDATOR=true \
-  CHECK_RELEASE_IMAGES=true ./scripts/release_check.sh
-```
+On Linux the Playwright browsers also need their platform libraries. Add `--with-deps` to the browser install command on a machine where OS package installation is permitted. `RUN_DEVCONTAINER=1` adds the separate contributor container build. [Contributor onboarding](docs/development/onboarding.md)
 
 Record whether optional runtimes passed real execution or only unit, manifest
 or preflight checks. A GPU application needs a separate test of the pinned SIF,
@@ -77,6 +62,17 @@ HPC-Link runner, input staging and artifact downloads on its target cluster.
 WebHDP-Link needs its worker and proxy checked end to end. Neither check should
 use production credentials or publish test data. Review dependency audit
 findings before making compatibility changes or publishing an affected build.
+
+## Prepare the offline kit
+
+From the reviewed Git checkout, use Python 3.11 or newer, Git, gzip and a Docker engine with Buildx, Linux/amd64 build support and platform-specific image saves (Docker API 1.48 or newer). Choose a new output directory. The packager reads the committed tree with `git archive`, labels the images with its revision and checks their layers before writing the inventory.
+
+```sh
+python3 scripts/package_offline_release.py --revision HEAD --output ../webhdp-offline-kit
+(cd ../webhdp-offline-kit && shasum -a 256 -c SHA256SUMS)
+```
+
+On Linux, `sha256sum -c SHA256SUMS` performs the same check. Transfer the source, image archive, inventory and manifest together. Verify the manifest against a digest received through a trusted channel. The kit includes the web backend, frontend, optional HPC-Link gateway and Redis. Model weights require a separate installation. The audited archive fixes the exact image bytes. Rebuilding the source may yield different images as OS package repositories change. [Local installation](docs/guides/docker_quickstart.md)
 
 ## Publish the verified commit
 

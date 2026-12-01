@@ -47,9 +47,9 @@ test.describe('Authentication and setup routing', () => {
       })
     })
 
-    await page.goto(`/workflow/upload?setup_token=${setupToken}`)
-
-    await expect(page).toHaveURL(new RegExp(`/setup\\?setup_token=${setupToken}$`))
+    await page.goto('/workflow/upload')
+    await expect(page).toHaveURL(/\/setup$/)
+    await page.getByLabel('Setup token').fill(setupToken)
     await page.getByTestId('setup-start').click()
     await expect(page.getByTestId('setup-skip-rendering')).toBeVisible()
     await page.getByTestId('setup-skip-rendering').click()

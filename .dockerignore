@@ -34,6 +34,7 @@ test_data/
 *.log
 *.zip
 !datasets/quick-publication/*.zip
+!examples/advisory/holwick-assets.zip
 *.tar
 *.tar.gz
 *.tgz

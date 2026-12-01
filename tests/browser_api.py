@@ -20,13 +20,18 @@ from flask_jwt_extended import JWTManager, create_access_token
 from flask_mail import Mail
 from werkzeug.serving import run_simple
 
+from constants import WORKFLOW_STATE_FIELD
 from database.database import db
-from database.models import ComponentDefinition, ComponentProfile, ComponentVersion, PlaygroundRun, PipelineRun, Session, User, UserRole
+from database.models import ComponentDefinition, ComponentProfile, ComponentVersion, PlaygroundRun, PipelineRun, Session, User, UserMetadata, UserRole
 from middleware import setup_error_handlers
+from routes.advisory_routes import advisory_bp
 from routes.auth_routes import auth_bp
+from routes.edm_routes import edm_bp
 from routes.institution_invitation_routes import institution_invitation_bp
 from routes.institution_routes import institution_bp
 from routes.pipeline_v2_routes import pipeline_v2_bp
+from services.advisory_runs import work_once
+from services.hpc_allocation_service import HpcAllocationService
 from services.native_pipeline_system import NativePipelineSystemService
 from routes.session_routes import session_bp
 from routes.single_file_routes import single_file_bp, SINGLE_FILE_ALLOWED_EXTENSIONS
@@ -82,6 +87,15 @@ class FixtureAdapter:
         return {'success': True, 'logs': {'stdout': 'Session-scoped component output'}, 'outputs': {}}
 
 
+def catalogue_record(provider, record_id):
+    assert provider == 'zenodo' and record_id in ('41', '42')
+    return json.dumps({'id': int(record_id), 'submitted': record_id == '41', 'metadata': {
+        'title': 'Tile survey', 'description': 'Catalogue of ceramic tiles.',
+        'creators': [{'name': 'Collections Department'}], 'publication_date': '2020-06-05',
+        'license': {'id': 'cc-by-nc-sa-4.0'}, 'resource_type': {'type': 'dataset'}, 'access_right': 'open',
+    }}).encode()
+
+
 def create_fixture_app(directory):
     app = Flask(__name__, root_path=str(ROOT))
     app.config.update(TESTING=True, SQLALCHEMY_DATABASE_URI=f'sqlite:///{directory}/browser.sqlite',
@@ -96,6 +110,14 @@ def create_fixture_app(directory):
     JWTManager(app)
     CORS(app, origins=['http://127.0.0.1:4175'])
     setup_error_handlers(app)
+    contract_file = Path(directory) / "advisory-contracts.json"
+    contract_file.write_text(json.dumps({"catalogue": {"label": "Catalogue records", "sources": [
+        {"provider": "zenodo", "id_column": "Published record", "native_zenodo": True}
+    ]}}))
+    app.config.update(ADVISORY_INTELLIGENCE_ENABLED=True, ADVISORY_CONTRACTS_FILE=str(contract_file))
+    app.hpc_allocation_service = HpcAllocationService()
+    app.register_blueprint(edm_bp, url_prefix="/api/v1/edm")
+    app.register_blueprint(advisory_bp, url_prefix="/api/v1/sessions")
     app.register_blueprint(auth_bp, url_prefix='/api/v1/auth')
     app.register_blueprint(institution_bp, url_prefix='/api/v1/institutions')
     app.register_blueprint(institution_invitation_bp, url_prefix='/api/v1/institutions')
@@ -199,7 +221,8 @@ def create_fixture_app(directory):
 
     @app.get('/api/v1/health')
     def deployment_health():
-        return jsonify(success=True, data={'config': {'enable_renderer': False, 'enable_usdz_conversion': False, 'enable_metis_validation': False}})
+        return jsonify(success=True, data={'features': {'advisory_intelligence': app.config['ADVISORY_INTELLIGENCE_ENABLED']},
+                                           'config': {'enable_renderer': False, 'enable_usdz_conversion': False, 'enable_metis_validation': False}})
 
     @app.get('/api/v1/hpc-link/status')
     def runtime_status():
@@ -215,6 +238,35 @@ def create_fixture_app(directory):
         source = glb(Path(directory) / f'{uuid4()}.glb', scenes=[{'nodes': [0]}], nodes=[{'mesh': 0}])
         return jsonify(owner_id=user.id, owner_token=create_access_token(identity=str(user.id)),
                        model_base64=base64.b64encode(source.read_bytes()).decode())
+
+    @app.post('/__test__/advisory/fixture')
+    def advisory_fixture():
+        owner = User(email=f'catalogue-{uuid4()}@example.org', password_hash='unused', is_verified=True)
+        db.session.add(owner)
+        db.session.flush()
+        project_dir = Path(directory) / f'catalogue-{owner.id}'
+        uploads = project_dir / 'uploads'
+        uploads.mkdir(parents=True)
+        sheet = uploads / 'records.csv'
+        sheet.write_text('Published record\n41\n42\n', encoding='utf-8')
+        hdpc = project_dir / 'session.hdpc'
+        app.project_service.create_and_scan(str(hdpc), str(uploads), str(project_dir / 'output'),
+                                            'Browser catalogue', {'extensions': ['.csv'], 'primarysourceext': '.csv'})
+        project = Session(user_id=owner.id, session_dir=str(project_dir), hdpc_path=str(hdpc))
+        db.session.add(project)
+        db.session.flush()
+        for field, value in {
+            'msf_profile': {'file_path': str(sheet), 'parse_options': {'use_first_row_as_header': True}},
+            WORKFLOW_STATE_FIELD: {'phase': 'edm_selection', 'is_batch_mode': True},
+        }.items():
+            db.session.add(UserMetadata(session_id=project.id, field_name=field, field_value=json.dumps(value)))
+        db.session.commit()
+        return jsonify(session_id=project.id, owner_id=owner.id, owner_token=create_access_token(identity=str(owner.id)))
+
+    @app.post('/__test__/advisory/work')
+    def advance_advisory():
+        work_once()
+        return jsonify(ok=True)
 
     @app.post('/__test__/runs/<run_id>/correct')
     def correct(run_id):
@@ -268,4 +320,5 @@ if __name__ == '__main__':
     if os.environ.get('WEBHDP_BROWSER_TESTING') != '1':
         raise SystemExit('Set WEBHDP_BROWSER_TESTING=1 to run this isolated test server.')
     with TemporaryDirectory(prefix='webhdp-browser-') as directory:
-        run_simple('127.0.0.1', 4876, create_fixture_app(directory), use_reloader=False, threaded=False)
+        with patch('services.advisory_mapping.fetch_public_record', side_effect=catalogue_record):
+            run_simple('127.0.0.1', 4876, create_fixture_app(directory), use_reloader=False, threaded=False)

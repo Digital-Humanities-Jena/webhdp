@@ -21,6 +21,12 @@
         </div>
 
         <div v-else>
+            <AdvisoryMappingPanel
+                v-if="advisoryEnabled && workflowStore.isBatchMode && workflowStore.sessionId"
+                :key="workflowStore.sessionId"
+                :session-id="workflowStore.sessionId"
+                class="mb-8"
+            />
             <div v-if="templateLoadError" class="mb-6">
                 <Alert :model-value="true" :dismissible="false" variant="error" title="Template Loading Failed">
                     {{ templateLoadError }}
@@ -311,6 +317,7 @@ import StepIndicator from '@/components/workflow/StepIndicator.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import Alert from '@/components/ui/Alert.vue'
 import LodMapper from '@/components/workflow/LodMapper.vue'
+import AdvisoryMappingPanel from '@/components/workflow/AdvisoryMappingPanel.vue'
 import { persistWorkflowState, restoreWorkflowContext, shouldRestoreWorkflowContext } from '@/utils/workflowState'
 
 const route = useRoute()
@@ -335,6 +342,7 @@ const previewContent = ref('')
 const previewError = ref(null)
 
 const systemConfig = ref(null)
+const advisoryEnabled = ref(false)
 const validationResult = ref(null)
 const validationScope = computed(() => typeof validationResult.value?.details?.scope === 'string' ? validationResult.value.details.scope : '')
 const validationChecks = computed(() => Object.fromEntries(
@@ -486,6 +494,7 @@ async function fetchTemplates() {
 const fetchHealthConfig = async () => {
     try {
         const response = await api.get('/health')
+        advisoryEnabled.value = response.success === true && response.data?.features?.advisory_intelligence === true
         if (response.success && response.data?.config) {
             systemConfig.value = response.data.config
         }

@@ -158,3 +158,49 @@ def test_different_scheduler_generation_and_disabled_reservation_refuse_claims(r
     with pytest.raises(OperationConflict):
         service.claim(identifier, users[0], {"session_id": sessions[0].id})
     assert gateway.claim_ids == []
+
+
+def test_registered_cpu_contract_and_explicit_claim(reservations, monkeypatch):
+    monkeypatch.setenv("WEBHDP_ADVISORY_MODEL_PROFILES", "e4b,26b")
+    from flask import current_app
+    from database.advisory_models import AdvisoryRun
+
+    service, gateway, users, sessions, _ = reservations
+    gateway.facts.update(reservation_id=str(uuid4()), partition="interactive", gpu_type=None, gpu_count=0,
+                         cpus=32, memory_mb=16384)
+    admin = User.query.filter_by(role=UserRole.ADMIN).one()
+    payload = {"gateway_reservation_id": gateway.facts["reservation_id"], "label": "CPU test",
+               "allowed_emails": [users[0].email]}
+    with pytest.raises(ValidationError):
+        service.register(admin, payload)
+    current_app.config["ADVISORY_INTELLIGENCE_ENABLED"] = True
+    reservation = service.register(admin, payload)["reservation_id"]
+    args = {"session_id": sessions[0].id}
+    with pytest.raises(ValidationError, match="CPU reservation"):
+        service.claim(reservation, users[0], args)
+    with pytest.raises(ValidationError, match="fit"):
+        service.claim(reservation, users[0], {**args, "purpose": "advisory", "model_profile": "26b"})
+    assert not gateway.claim_ids
+    result = service.claim(reservation, users[0], {**args, "purpose": "advisory", "model_profile": "e4b"})
+    assert result["status"] == "running" and result["purpose"] == "advisory"
+    central = service.allocations
+    lease = central.get_active_for_session(sessions[0].id, user_id=users[0].id, purpose="advisory", model_profile="e4b")
+    assert lease.public_id == result["allocation_id"]
+    assert central.get_active_for_session(sessions[0].id, user_id=users[0].id) is None
+    run = AdvisoryRun(session_id=sessions[0].id, user_id=users[0].id, request_key="borrow",
+                      fingerprint="a" * 64, source_sha256="b" * 64, contract_id="v1", profiles=["edm"], model_profile="e4b")
+    db.session.add(run)
+    db.session.commit()
+    # Existing manual reservation binds to the run without transferring release ownership.
+    borrowed = central.request_allocation(user=users[0], session_id=sessions[0].id, purpose="advisory",
+                                          payload={"model_profile": "e4b"}, advisory_run_id=run.id)
+    assert borrowed["allocation_id"] == lease.public_id
+    assert "created_for_run" not in borrowed["advisory_resources"]
+    with pytest.raises(OperationConflict):
+        central.release(lease)
+    current_app.config["ADVISORY_INTELLIGENCE_ENABLED"] = False
+    with pytest.raises(SecurityError):
+        central._reservation_client(lease)
+    run.status = "cancelled"
+    db.session.commit()
+    assert central.release(lease)["remote"] == {"detached": True, "cancelled": False}

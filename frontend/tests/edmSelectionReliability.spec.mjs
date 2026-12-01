@@ -254,3 +254,19 @@ it('does not advance the step when workflow-state saving fails', async () => {
   expect(wrapper.text()).toContain('State unavailable')
   wrapper.unmount()
 })
+
+it.each([[false, true, false], [true, false, false], [true, true, true]])(
+  'shows optional advisory mapping with feature=%s and batch=%s', async (enabled, batch, visible) => {
+    const store = useWorkflowStore()
+    store.isBatchMode = batch
+    store.sessionId = 73
+    api.get.mockImplementation(async url => ({
+      success: true, data: url === '/health' ? { config: {}, features: { advisory_intelligence: enabled } } : { templates: [] },
+    }))
+    const wrapper = mountSelection()
+    await flushPromises()
+    expect(wrapper.text().includes('Open advisory mapping')).toBe(visible)
+    expect(api.get.mock.calls.some(([url]) => url.includes('/advisory'))).toBe(false)
+    wrapper.unmount()
+  },
+)

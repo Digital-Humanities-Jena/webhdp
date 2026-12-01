@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 
 IMAGE_ENV_NAMES = (
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _tag_for(image: str) -> str:
     if "@" in image:
-        return "digest"
+        return "digest" if re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", image) else ""
     if ":" not in image.rsplit("/", 1)[-1]:
         return ""
     return image.rsplit(":", 1)[1].strip().lower()
@@ -37,27 +38,33 @@ def _tag_for(image: str) -> str:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--allow-mutable", action="store_true", default=os.environ.get("ALLOW_MUTABLE_IMAGE_TAGS", "").lower() in {"1", "true", "yes", "on"})
+    parser.add_argument("--env-file", type=Path, help="Read image references from this dotenv file.")
+    parser.add_argument("--allow-mutable", action="store_true")
     return parser.parse_args()
 
 
 def main() -> int:
-    load_dotenv(ROOT / ".env", override=False)
-    load_dotenv(ROOT / ".env.example", override=False)
-
     args = parse_args()
+    env_file = args.env_file or ROOT / ".env"
+    if args.env_file and not env_file.is_file():
+        print("The requested image configuration file does not exist.", file=sys.stderr)
+        return 1
+    defaults = dotenv_values(ROOT / ".env.example")
+    configured = dotenv_values(env_file) if env_file.is_file() else defaults
+    values = {**configured, **os.environ}
+    allow_mutable = args.allow_mutable or (values.get("ALLOW_MUTABLE_IMAGE_TAGS") or "").lower() in {"1", "true", "yes", "on"}
     errors = []
-    default_tag = os.environ.get("WEBHDP_IMAGE_TAG", "").strip()
+    default_tag = (values.get("WEBHDP_IMAGE_TAG") or defaults.get("WEBHDP_IMAGE_TAG") or "").strip()
     for name in IMAGE_ENV_NAMES:
-        image = os.environ.get(name, "").strip()
+        image = (values.get(name) or "").strip()
         if not image and default_tag:
             image = f"{DEFAULT_IMAGE_NAMES[name]}:{default_tag}"
         tag = _tag_for(image)
         if not image:
             errors.append(f"{name} is not set")
             continue
-        if not args.allow_mutable and tag in MUTABLE_TAGS:
-            errors.append(f"{name} uses mutable tag: {image}")
+        if not allow_mutable and tag in MUTABLE_TAGS:
+            errors.append(f"{name} requires a version tag or SHA-256 digest")
     if errors:
         print("Production images must use immutable version/SHA tags:", file=sys.stderr)
         for error in errors:

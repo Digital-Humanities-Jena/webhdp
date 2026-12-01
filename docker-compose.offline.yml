@@ -1,0 +1,21 @@
+# Add to docker-compose.prod.yml and docker-compose.local.yml for the amd64 release kit.
+services:
+  frontend:
+    platform: linux/amd64
+    networks: [hdp-network, local-browser]
+  redis:
+    image: webhdp-redis:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.5}
+    platform: linux/amd64
+  backend:
+    platform: linux/amd64
+  worker:
+    platform: linux/amd64
+  advisory-worker:
+    platform: linux/amd64
+  hpc-queue:
+    platform: linux/amd64
+
+networks:
+  hdp-network:
+    internal: true
+  local-browser:

@@ -73,6 +73,9 @@ def _env_float(name, default):
 
 
 class Config:
+    ADVISORY_INTELLIGENCE_ENABLED = _env_value("WEBHDP_ADVISORY_ENABLED").lower() in {"1", "true", "on", "yes"}
+    ADVISORY_CONTRACTS_FILE = _env_value("WEBHDP_ADVISORY_CONTRACTS_FILE")
+
     """Base configuration with security-first defaults"""
 
     # Generate or validate secret key

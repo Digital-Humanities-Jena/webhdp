@@ -1,0 +1,34 @@
+# Local development or evaluation, using persistent Docker-managed volumes.
+x-local-volumes: &local-volumes
+  - local_instance:/app/instance
+  - local_sessions:/shared/sessions
+  - local_credentials:/run/secrets:ro
+  - local_input:/data/local_input
+  - local_output:/data/local_output
+  - local_backups:/app/backups
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    volumes: *local-volumes
+  worker:
+    volumes: *local-volumes
+  advisory-worker:
+    volumes: *local-volumes
+  hpc-queue:
+    volumes:
+      - local_instance:/app/instance
+
+volumes:
+  local_instance:
+  local_sessions:
+  local_credentials:
+  local_input:
+  local_output:
+  local_backups:

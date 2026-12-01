@@ -21,6 +21,7 @@ services:
       - hpc-link-net
 
   app-core:
+    image: ${HPC_LINK_IMAGE:-}
     build:
       context: .
       dockerfile: Dockerfile
@@ -35,6 +36,7 @@ services:
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - HPC_HOST=${HPC_HOST:?set-your-hpc-login-host}
       - HPC_USER=${HPC_USER:?set-your-hpc-username}
+      - WEBHDP_ADVISORY_RUNTIME_ROOT=${WEBHDP_ADVISORY_RUNTIME_ROOT:-}
       - SSH_KEY_PATH=/run/secrets/ssh_key
       - SSH_KNOWN_HOSTS_PATH=/run/secrets/ssh_known_hosts
       - API_KEY=${API_KEY:-}
