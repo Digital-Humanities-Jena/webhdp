@@ -590,6 +590,7 @@ class WebHdpZenodoUploadedFile(BaseModel):
 
 class WebHdpZenodoDraftUploadResponse(BaseModel):
     """Zenodo draft upload result."""
+    hdm: Optional[dict[str, Any]] = None
     session_id: str
     success: bool
     environment: str

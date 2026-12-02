@@ -143,6 +143,58 @@ def _advisory_operation(endpoint: str, operation: dict[str, Any]) -> None:
         responses["409"] = {"description": "Conflicting run or input revision, or output unavailable in this state."}
 
 
+def _deposit_operation(path, method, operation):
+    def query(name, schema, description, required=False):
+        operation.setdefault("parameters", []).append({"in": "query", "name": name, "required": required,
+                                                       "schema": schema, "description": description})
+
+    if path.endswith("/deposit-layout"):
+        operation["summary"] = "Read the campaign deposit layout" if method == "GET" else "Save the layout for future submissions"
+        if method == "PUT":
+            group = {"type": "object", "required": ["key", "title", "entity_paths"], "additionalProperties": False,
+                     "properties": {"key": {"type": "string"}, "title": {"type": "string"},
+                                    "entity_paths": {"type": "array", "uniqueItems": True, "items": {"type": "string"}}}}
+            operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {
+                "type": "object", "additionalProperties": False, "required": ["layout"], "properties": {
+                    "layout": {"type": "string", "enum": ["per_entity", "grouped"]},
+                    "title": {"type": "string", "maxLength": 500},
+                    "groups": {"type": "array", "items": group}}}}}}
+    elif path.endswith("/entities"):
+        query("q", {"type": "string"}, "Search within the deposit by entity ID, title or project-relative path.")
+        query("page", {"type": "integer", "minimum": 1}, "Page of entities and their assigned deposit keys.")
+    elif path.endswith("/manifest/download-grant"):
+        operation["requestBody"] = {"required": True, "content": {"application/json": {"schema": {
+            "type": "object", "required": ["asset", "transport"], "properties": {
+                "asset": {"type": "string", "maxLength": 2048},
+                "transport": {"type": "string", "enum": ["cookie", "form"]}}}}}}
+        operation["summary"] = "Authorize a short-lived native download of one staged asset"
+    elif path.endswith("/manifest/stream"):
+        operation.pop("security", None)
+        operation["summary"] = "Stream a checksum-verified staged attachment using a download grant"
+        if method == "GET":
+            query("asset", {"type": "string"}, "Asset covered by the HttpOnly download cookie.", True)
+        else:
+            operation["requestBody"] = {"required": True, "content": {"application/x-www-form-urlencoded": {
+                "schema": {"type": "object", "required": ["asset", "grant"], "properties": {
+                    "asset": {"type": "string"}, "grant": {"type": "string", "writeOnly": True}}}}}}
+        operation["description"] = "Requires the edition- and asset-bound download grant from the authenticated session endpoint."
+        operation["responses"]["200"] = {"description": "Complete attachment."}
+        operation["responses"]["206"] = {"description": "Requested byte range of the verified attachment."}
+    elif path.endswith("/manifest/download"):
+        operation["operationId"] += "_download"
+        query("asset", {"type": "string", "maxLength": 2048}, "Exact asset identifier returned by the verified session manifest.", True)
+        operation["responses"]["200"] = {"description": "Verified private staged file or archive container.",
+                                         "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
+    elif path.endswith("/manifest"):
+        query("page", {"type": "integer", "minimum": 1, "maximum": 10000}, "Page of representations or dependencies.")
+        query("representation", {"type": "string", "maxLength": 2048}, "Exact representation identifier in this edition.")
+    elif path.endswith("/lod"):
+        query("entity_key", {"type": "string"}, "Select the metadata report for one grouped entity.")
+        if method == "GET":
+            query("format", {"type": "string", "enum": ["edm", "iiif", "mets", "cidoc_crm", "jsonld"]},
+                  "Download a validated export for the selected entity.")
+
+
 def _build_spec() -> dict[str, Any]:
     os.environ.setdefault("SKIP_DB_CREATE_ALL", "1")
     os.environ.setdefault("WEBHDP_INLINE_TASKS", "true")
@@ -180,11 +232,14 @@ def _build_spec() -> dict[str, Any]:
                 },
             }
             if parameters:
-                operation["parameters"] = parameters
+                operation["parameters"] = list(parameters)
             if not _is_public(path):
                 operation["security"] = [{"bearerAuth": []}]
             if rule.endpoint.startswith("advisory."):
                 _advisory_operation(rule.endpoint, operation)
+            if (path.startswith("/api/v1/sessions/") or path.startswith("/api/v1/public/records/")) and (
+                    "/records/" in path or path.endswith("/deposit-layout")):
+                _deposit_operation(path, method, operation)
             if path.startswith("/api/v1/link/"):
                 operation["description"] = "WebHDP-Link uses raw JSON successes and RFC 9457 Problem Details. See the complete OpenAPI 3.1 contract at /api/v1/link/openapi.json."
                 operation["responses"]["200"]["description"] = "See the dedicated WebHDP-Link contract for precise success status, response schema, and headers."

@@ -182,7 +182,21 @@ class SubmissionReadiness:
                     issue(str(exc), 'files', source=item['source_file_path'])
         records = {int(row['local_record_id']): row for row in read_session_records(session)} if record_ids and not items else {}
         reusable_records = reusable_local_processing_records(session, payload.get('is_sandbox', True)) if paths and not items and not record_ids and not require_metadata else {}
-        selected = items or ([{'record_id': rid, 'source_file_path': records.get(rid, {}).get('source_file_path')} for rid in record_ids] if record_ids else [{'source_file_path': path} for path in paths])
+        from services import deposit_layout_service as deposits
+        from services.dataset_integrity_service import DatasetIntegrityConflictError
+        layout = deposits.get_layout(session.hdpc_path)
+        selected = items or [{"source_file_path": path} for path in paths]
+        if record_ids and not items:
+            selected = []
+            for rid in record_ids:
+                existing = deposits.existing_members(session.hdpc_path, rid) if rid in records else None
+                if existing and existing["layout"] == "grouped":
+                    for member in existing["entities"]:
+                        selected.append({"record_id": rid, "source_file_path": sources["relative_to_absolute_path"].get(member["source_path"]),
+                                         "member_metadata": member["metadata"], "entity_key": member["entity_key"]})
+                else:
+                    selected.append({"record_id": rid, "source_file_path": records.get(rid, {}).get("source_file_path")})
+        grouped_sources, group_decisions = [], {}
         skipped = 0
         for index, selection in enumerate(selected, 1):
             yield {'type': 'progress', 'checked': index - 1, 'total': len(selected)}
@@ -198,6 +212,9 @@ class SubmissionReadiness:
                 if not source:
                     raise ValueError('The selected source is absent from the project. Refresh the file selection.')
                 effective = self.native._resolve_constructor_preflight_file_path(session, source['effective_file_path'])
+                if layout["layout"] == "grouped" and not record_ids:
+                    grouped_sources.append(source)
+                    group_decisions[source["resolved_relative_path"]] = selection
                 bundle = source['paths_to_associate']
                 from services.hdpc_scan_service import _find_gltf_external_files, _find_mtl_files_for_obj, _find_texture_files_for_mtl
                 dependencies, missing = [], []
@@ -226,7 +243,7 @@ class SubmissionReadiness:
                     if row.get('record_status') == 'published':
                         raise ValueError('This record is published. Resolve it as a new version before processing.')
                     ensure_record_operation_allowed(session, local_record_id=rid, allow_allowed_versioning=True, inventory=inventory)
-                    metadata = record_submission_metadata(row)
+                    metadata = selection.get("member_metadata") or record_submission_metadata(row)
                     checked_records.append(row)
                 else:
                     metadata = source['lod_base_metadata']
@@ -235,12 +252,14 @@ class SubmissionReadiness:
                         ensure_record_operation_allowed(session, local_record_id=int(reusable['local_record_id']),
                                                         allow_allowed_versioning=True, inventory=inventory)
                         checked_records.append(reusable)
-                    elif selection.get('action') != 'force_create_fresh' and selection.get('action') != 'create_version':
+                    elif layout['layout'] != 'grouped' and selection.get('action') not in {'force_create_fresh', 'create_version'}:
                         ensure_fresh_record_creation_allowed(session, source_file_path=str(effective), is_sandbox=bool(payload.get('is_sandbox', True)), inventory=inventory)
                     if selection.get('action') == 'create_version':
                         target = db.session.get(type(session), selection.get('target_session_id'))
                         self.native._assert_user_can_access_session(target, user_id)
                         row = _resolve_version_target_record(target.id, selection['target_local_record_id'])
+                        if layout['layout'] == 'per_entity' and (row.get('deposit_membership') or {}).get('layout') == 'grouped':
+                            raise ValueError('Use the complete grouped deposit to prepare this version.')
                         if row.get('record_status') != 'published' or not row.get('concept_rec_id'):
                             raise ValueError('The version target must be a published record with a version lineage.')
                         if str(row['concept_rec_id']) != str(selection.get('target_concept_rec_id') or ''):
@@ -254,6 +273,8 @@ class SubmissionReadiness:
             context = self.native._build_record_context_for_preflight(index, str(effective))
             context['file_zenodo_metadata'] = metadata
             context['record_id'] = rid
+            if selection.get('entity_key'):
+                context.update(entity_key=selection['entity_key'], deposit_layout='grouped')
             execution = {'hdpc_path': session.hdpc_path}
             # Original bundle inputs can be resolved before a record is registered.
             available_outputs, pending_outputs = set(), set()
@@ -351,6 +372,24 @@ class SubmissionReadiness:
                         and binding.get('type') == 'record_metadata_field'
                         for binding in step.get('input_bindings', []) + step.get('parameter_bindings', []))
                     issue(str(exc), 'metadata' if metadata_field else 'pipeline', source=effective, step=step)
+        if layout["layout"] == "grouped" and not record_ids:
+            try:
+                for group, members in deposits.partition(layout, grouped_sources):
+                    deposits.group_metadata(group, members)
+                    reusable = deposits.reusable_group(session.hdpc_path, group, members, payload.get("is_sandbox", True)) if not items and not require_metadata else None
+                    if reusable:
+                        ensure_record_operation_allowed(session, local_record_id=reusable, allow_allowed_versioning=True, inventory=inventory)
+                    else:
+                        for member in members:
+                            if group_decisions[member["resolved_relative_path"]].get("action") not in {"force_create_fresh", "create_version"}:
+                                ensure_fresh_record_creation_allowed(session, source_file_path=member["effective_file_path"],
+                                    is_sandbox=bool(payload.get("is_sandbox", True)), inventory=inventory)
+                    target = deposits.version_target(members, group_decisions)
+                    if target:
+                        target_row = _resolve_version_target_record(*target[:2])
+                        deposits.check_version_members(target_row.get("deposit_membership") or {}, group, members)
+            except (ValueError, LookupError, DatasetIntegrityConflictError) as exc:
+                issue(str(exc), 'files')
         if selected and skipped == len(selected):
             issue('All selected sources are marked as skip. Choose at least one source to process.', 'files')
         if uses_zenodo:
@@ -360,7 +399,7 @@ class SubmissionReadiness:
         from services.lod_artifact_service import validation_policy
         state = {'scope': 'submission-readiness-1', 'user': user_id, 'session': session.id, 'version': version.id,
                  'config': fingerprint(config), 'request': fingerprint({key: payload.get(key) for key in ('local_file_paths', 'record_ids', 'execution_items', 'is_sandbox', 'abort_on_critical_error', 'resume_from_run_id')}),
-                 'settings': fingerprint(lod_snapshot), 'sources': fingerprint(checked_files),
+                 'deposit_layout': fingerprint(layout), 'settings': fingerprint(lod_snapshot), 'sources': fingerprint(checked_files),
                  # Session progress changes do not change the selected records or their inputs.
                  'records': fingerprint([{key: value for key, value in row.items() if key != 'session_status'} for row in checked_records]),
                  'effective_metadata': fingerprint(effective_metadata), 'validation_policy': fingerprint(validation_policy()),

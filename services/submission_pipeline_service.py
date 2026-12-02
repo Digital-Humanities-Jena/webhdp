@@ -19,6 +19,7 @@ from constants import (
 from database.database import db
 from database.models import BatchFileMetadata, Session as DBSession, SystemConfig, UserMetadata
 from exceptions import FileProcessingError
+from services import deposit_layout_service as deposits
 from services.pipeline_execution_lock import guard_submission_execution
 from services.source_bundle_service import create_source_bundle
 from services.audit_service import record_audit_event
@@ -733,7 +734,8 @@ def _resolve_version_target_record(target_session_id: int, target_local_record_i
         raise FileProcessingError(
             f"Version target record {target_local_record_id} was not found in session {target_session_id}."
         )
-    return target_record
+    membership = deposits.existing_members(target_session.hdpc_path, int(target_local_record_id))
+    return {**target_record, "deposit_membership": membership}
 
 
 def record_submission_metadata(record):
@@ -763,7 +765,7 @@ def reusable_local_processing_records(session, is_sandbox):
     ambiguous = set()
     for row in read_session_records(session):
         source = row.get('source_file_path')
-        if not source or bool(row.get('is_sandbox')) != bool(is_sandbox):
+        if not source or row.get('grouped_sources') or bool(row.get('is_sandbox')) != bool(is_sandbox):
             continue
         path = os.path.realpath(source)
         if path in by_path:
@@ -1003,6 +1005,7 @@ def prepare_submission_sources(db_session, local_file_paths, execution_items, re
             "effective_file_path": effective_file_path,
             "resolved_relative_path": resolved_relative_path,
             "zenodo_submission_metadata": zenodo_submission_metadata,
+            "declared_access": raw_submission_metadata.get("access_right"),
             "supplied_creators": supplied_creators,
             "lod_base_metadata": lod_base_metadata,
             "paths_to_associate": paths_to_associate,
@@ -1180,29 +1183,108 @@ def execute_submission_pipeline(
     skipped_files: List[str] = []
     record_resolution_by_record_id: Dict[int, Dict[str, Any]] = {}
 
+    layout = deposits.get_layout(hdpc_path)
+    memberships = {}
+
+    def member_context(record_id, file_path, key, mode, group=None):
+        value = {"entity_key": key, "deposit_layout": mode, "group_key": (group or {}).get("key"),
+                 "group_title": (group or {}).get("title")}
+        memberships[(int(record_id), file_path)] = value
+        return value
+
     def remember_registration(record_id, file_path, metadata, *, source_file_path=None):
         if queued_run:
             from services.pipeline_checkpoints import persist_registration
-            persist_registration(queued_run, record_id, file_path, metadata, source_file_path=source_file_path)
+            persist_registration(queued_run, record_id, file_path, metadata, source_file_path=source_file_path,
+                                 membership=memberships.get((int(record_id), file_path)))
 
-    def resolve_execution_source(file_path):
+    def resolve_execution_source(file_path, *, grouped=False):
         source_context = sources["resolve"](file_path)
         if source_context is None:
             return None
-        paths_to_associate = source_context["paths_to_associate"]
+        paths_to_associate = list(source_context["paths_to_associate"])
         source_bundle = create_source_bundle(
             source_context["effective_file_path"], inspect_data.get("file_tree", []),
             os.path.join(os.path.dirname(hdpc_path), "outputs", "source-bundles"),
+            flat_deposit_keys=grouped, with_entry=True, allowed_root=db_session.session_dir,
         )
+        bundle_members = {}
         if source_bundle:
+            source_bundle, member_path = source_bundle
+            bundle_members[source_bundle] = member_path
             names = [os.path.basename(path).casefold() for path in paths_to_associate]
-            if len(names) != len(set(names)):
+            if not grouped and len(names) != len(set(names)):
                 paths_to_associate = [source_context["effective_file_path"]]
             paths_to_associate.append(source_bundle)
-        return {**source_context, "paths_to_associate": paths_to_associate}
+        return {**source_context, "paths_to_associate": paths_to_associate, "bundle_members": bundle_members}
 
     reg_start = time.time()
-    if using_execution_items:
+    if layout["layout"] == "grouped" and not using_existing_record_ids:
+        if using_execution_items:
+            _validate_execution_items_against_resolution_state(db_session, execution_items)
+        items = execution_items or [{"source_file_path": path} for path in local_file_paths]
+        selected, decisions = [], {}
+        for item in items:
+            path = item["source_file_path"]
+            if item.get("action") == "skip":
+                skipped_files.append(path)
+                continue
+            source = resolve_execution_source(path, grouped=True)
+            if source is None:
+                raise FileProcessingError(f"Grouped source is missing: {os.path.basename(path)}")
+            selected.append(source)
+            decisions[source["resolved_relative_path"]] = item
+        # Resolve all memberships, policies and targets before any mutation.
+        plans = []
+        for group, members in deposits.partition(layout, selected):
+            metadata = deposits.group_metadata(group, members)
+            target = deposits.version_target(members, decisions)
+            target_record = None
+            if target:
+                target_record = _resolve_version_target_record(*target[:2])
+                deposits.check_version_members(target_record.get("deposit_membership") or {}, group, members)
+            reuse = deposits.reusable_group(hdpc_path, group, members, effective_is_sandbox) if not using_execution_items and not require_metadata else None
+            if reuse:
+                ensure_record_operation_allowed(db_session, local_record_id=reuse, allow_allowed_versioning=True)
+            for member in members:
+                if not reuse and decisions[member["resolved_relative_path"]].get("action") not in {"create_version", "force_create_fresh"}:
+                    ensure_fresh_record_creation_allowed(db_session, source_file_path=member["effective_file_path"],
+                                                         is_sandbox=effective_is_sandbox)
+            plans.append((group, members, metadata, target, target_record, reuse))
+        for group, members, metadata, target, target_record, reuse in plans:
+            first = members[0]
+            if reuse:
+                local_record_id = reuse
+            elif target:
+                prepared = current_app.project_service.prepare_new_version_draft(
+                    concept_rec_id=str(target[2]), is_sandbox=effective_is_sandbox,
+                    source_file_path=first["effective_file_path"], hdpc_path=hdpc_path, access_token=access_token,
+                    absolute_file_paths=list(dict.fromkeys(p for m in members for p in m["paths_to_associate"])),
+                    reference_record=target_record, deposit_members=members, deposit_group=group)
+                local_record_id = prepared.get("new_local_record_id") or prepared.get("local_record_db_id")
+                if not local_record_id:
+                    raise FileProcessingError("Could not prepare the grouped version draft.")
+                record_resolution_by_record_id[local_record_id] = {"action": "create_version", "prepared_draft_result": prepared}
+            else:
+                created = create_local_record_with_metadata(hdpc_path, file_id=first["file_id"], metadata=metadata,
+                    is_sandbox=effective_is_sandbox, access_token=access_token, deposit_members=members, deposit_group=group)
+                local_record_id = int(created["local_record_db_id"])
+                for member in members:
+                    decision = decisions[member["resolved_relative_path"]]
+                    if decision.get("action") == "force_create_fresh":
+                        record_resolution_by_record_id[local_record_id] = {"action": "force_create_fresh"}
+                        record_audit_event(actor_user_id=db_session.user_id, institution_id=db_session.institution_id,
+                            session_id=db_session.id, event_type="record_resolution_force_create_fresh",
+                            entity_type="session", entity_id=db_session.id, details={"decision_key": decision.get("decision_key"),
+                            "source_file_path": member["effective_file_path"], "reason": decision.get("forced_override_reason")})
+                        db.session.commit()
+            record_ids_to_process.append(local_record_id)
+            for member in members:
+                path, metadata = member["effective_file_path"], member["lod_base_metadata"]
+                member_context(local_record_id, path, deposits.entity_identity(member), "grouped", group)
+                record_info_list.append((local_record_id, path, metadata))
+                remember_registration(local_record_id, path, metadata, source_file_path=decisions[member["resolved_relative_path"]]["source_file_path"])
+    elif using_execution_items:
         validated_resolution_candidates = _validate_execution_items_against_resolution_state(db_session, execution_items)
         for idx, item in enumerate(execution_items):
             action = str(item.get("action") or "").strip().lower()
@@ -1242,6 +1324,7 @@ def execute_submission_pipeline(
                         hdpc_path,
                         file_id=source_context["file_id"],
                         metadata=source_context["zenodo_submission_metadata"],
+                        deposit_members=[source_context],
                         is_sandbox=effective_is_sandbox,
                         access_token=access_token,
                     )
@@ -1249,13 +1332,7 @@ def execute_submission_pipeline(
                     if not local_record_id:
                         skipped_files.append(file_path)
                         continue
-                    add_local_source_files(
-                        hdpc_path,
-                        absolute_file_paths=source_context["paths_to_associate"],
-                        record_id_to_associate=local_record_id,
-                        pipeline_name="ingestion",
-                        step_name="source_file_registration",
-                    )
+                    member_context(local_record_id, source_context["effective_file_path"], deposits.entity_identity(source_context), "per_entity")
                     if action == "force_create_fresh":
                         record_audit_event(
                             actor_user_id=db_session.user_id,
@@ -1275,6 +1352,8 @@ def execute_submission_pipeline(
                     target_session_id = int(item.get("target_session_id") or 0)
                     target_local_record_id = int(item.get("target_local_record_id") or 0)
                     target_record = _resolve_version_target_record(target_session_id, target_local_record_id)
+                    if (target_record.get("deposit_membership") or {}).get("layout") == "grouped":
+                        raise FileProcessingError("Use the complete grouped deposit to prepare this version.")
                     prepared_version = current_app.project_service.prepare_new_version_draft(
                         concept_rec_id=str(item.get("target_concept_rec_id") or target_record.get("concept_rec_id") or ""),
                         is_sandbox=effective_is_sandbox,
@@ -1282,12 +1361,13 @@ def execute_submission_pipeline(
                         absolute_file_paths=source_context["paths_to_associate"],
                         hdpc_path=hdpc_path,
                         access_token=access_token,
-                        reference_record=target_record,
+                        reference_record=target_record, deposit_members=[source_context],
                     )
                     local_record_id = prepared_version.get("new_local_record_id") or prepared_version.get("local_record_db_id")
                     if not local_record_id:
                         skipped_files.append(file_path)
                         continue
+                    member_context(local_record_id, source_context["effective_file_path"], deposits.entity_identity(source_context), "per_entity")
                     record_resolution_by_record_id[int(local_record_id)] = {
                         "decision_key": item.get("decision_key"),
                         "action": "create_version",
@@ -1331,13 +1411,25 @@ def execute_submission_pipeline(
             if not session_record:
                 skipped_files.append(str(record_id))
                 continue
+            saved = deposits.existing_members(hdpc_path, record_id)
+            if saved and saved["entities"]:
+                record_ids_to_process.append(int(record_id))
+                for member in saved["entities"]:
+                    path = sources["relative_to_absolute_path"].get(member["source_path"])
+                    if not path or not os.path.isfile(path):
+                        raise FileProcessingError(f"Restore the saved source {member['source_path']} before processing this deposit.")
+                    member_context(record_id, path, member["entity_key"], saved["layout"], {"key": saved["group_key"], "title": saved["title"]})
+                    metadata = member["metadata"] if saved["layout"] == "grouped" else _merge_non_empty_metadata(member["metadata"], record_submission_metadata(session_record))
+                    record_info_list.append((int(record_id), path, metadata))
+                    remember_registration(record_id, path, metadata)
+                continue
             source_file_path = str(session_record.get("source_file_path") or "").strip()
             if not source_file_path:
                 skipped_files.append(str(record_id))
                 continue
             source_bundle = create_source_bundle(
                 source_file_path, inspect_data.get("file_tree", []),
-                os.path.join(os.path.dirname(hdpc_path), "outputs", "source-bundles"),
+                os.path.join(os.path.dirname(hdpc_path), "outputs", "source-bundles"), allowed_root=db_session.session_dir,
             )
             if source_bundle:
                 add_local_source_files(
@@ -1390,6 +1482,9 @@ def execute_submission_pipeline(
                 if reusable:
                     local_record_id = int(reusable['local_record_id'])
                     ensure_record_operation_allowed(db_session, local_record_id=local_record_id, allow_allowed_versioning=True)
+                    saved = deposits.existing_members(hdpc_path, local_record_id)
+                    if saved and saved["entities"]:
+                        member_context(local_record_id, source_context["effective_file_path"], saved["entities"][0]["entity_key"], saved["layout"])
                     record_ids_to_process.append(local_record_id)
                     record_info_list.append((local_record_id, source_context["effective_file_path"], source_context["lod_base_metadata"]))
                     remember_registration(local_record_id, source_context['effective_file_path'], source_context['lod_base_metadata'], source_file_path=file_path)
@@ -1403,6 +1498,7 @@ def execute_submission_pipeline(
                     hdpc_path,
                     file_id=source_context["file_id"],
                     metadata=source_context["zenodo_submission_metadata"],
+                    deposit_members=[source_context],
                     is_sandbox=effective_is_sandbox,
                     access_token=access_token,
                 )
@@ -1411,17 +1507,11 @@ def execute_submission_pipeline(
                     skipped_files.append(file_path)
                     continue
 
+                member_context(local_record_id, source_context["effective_file_path"], deposits.entity_identity(source_context), "per_entity")
                 record_ids_to_process.append(local_record_id)
                 record_info_list.append((local_record_id, source_context["effective_file_path"], source_context["lod_base_metadata"]))
                 remember_registration(local_record_id, source_context['effective_file_path'], source_context['lod_base_metadata'], source_file_path=file_path)
 
-                add_local_source_files(
-                    hdpc_path,
-                    absolute_file_paths=source_context["paths_to_associate"],
-                    record_id_to_associate=local_record_id,
-                    pipeline_name="ingestion",
-                    step_name="source_file_registration",
-                )
             except Exception as exc:
                 details = getattr(exc, "details", None)
                 current_app.logger.error(
@@ -1478,6 +1568,7 @@ def execute_submission_pipeline(
         "progress_callback": progress_callback,
         "pipeline_timings": pipeline_timings,
         "record_info_list": record_info_list,
+        "memberships": memberships,
         "skipped_files": skipped_files,
         "record_resolution_by_record_id": record_resolution_by_record_id,
         "resume_from_run_id": json.loads(queued_run.request_json or '{}').get('resume_from_run_id') if queued_run else None,

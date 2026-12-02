@@ -83,10 +83,10 @@ def test_uploads_real_prepared_model_and_verifies_every_remote_byte(inputs):
     assert result["deposition_id"] == 123
     assert result["submitted"] is False and result["publication_attempted"] is False
     assert result["publication_status"] == "unpublished_draft"
-    assert len(result["files"]) == 5
+    assert len(result["files"]) == 6
     assert all(hashlib.sha256(sandbox.files[item["name"]]).hexdigest() == item["sha256"] for item in result["files"])
     assert len([call for call in sandbox.calls if call[0] == "POST"]) == 1
-    assert len([call for call in sandbox.calls if call[0] == "PUT"]) == 5
+    assert len([call for call in sandbox.calls if call[0] == "PUT"]) == 6
     assert all(url.startswith(runner.SANDBOX + "/api/") and "publish" not in url and "access_token" not in url for _, url, _ in sandbox.calls)
     receipt = (inputs["output_directory"] / "zenodo-sandbox-receipt.json").read_text()
     checkpoint = (inputs["output_directory"] / "sandbox-operation-state.json").read_text()
@@ -95,13 +95,25 @@ def test_uploads_real_prepared_model_and_verifies_every_remote_byte(inputs):
     assert sandbox.trust_env is False
 
 
+def test_simultaneous_retries_share_one_remote_draft(inputs):
+    from concurrent.futures import ThreadPoolExecutor
+
+    sandbox = Sandbox()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(runner.create_sandbox_draft, **inputs, session=sandbox) for _ in range(2)]
+        receipts = [future.result() for future in futures]
+    assert receipts[0]["deposition_id"] == receipts[1]["deposition_id"]
+    assert sum(method == "POST" for method, _, _ in sandbox.calls) == 1
+    assert sum(method == "PUT" for method, _, _ in sandbox.calls) == 6
+
+
 def test_confirmed_retry_reuses_draft_and_reverifies_without_duplicate_upload(inputs):
     sandbox = Sandbox()
     runner.create_sandbox_draft(**inputs, session=sandbox)
     runner.create_sandbox_draft(**inputs, session=sandbox)
     assert len([call for call in sandbox.calls if call[0] == "POST"]) == 1
-    assert len([call for call in sandbox.calls if call[0] == "PUT"]) == 5
-    assert len([call for call in sandbox.calls if call[0] == "GET" and "/api/files/" in call[1]]) == 10
+    assert len([call for call in sandbox.calls if call[0] == "PUT"]) == 6
+    assert len([call for call in sandbox.calls if call[0] == "GET" and "/api/files/" in call[1]]) == 12
 
 
 def test_uncertain_create_is_not_automatically_repeated(inputs):

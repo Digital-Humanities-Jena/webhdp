@@ -571,6 +571,18 @@ DOCS_CATALOG: List[DocEntry] = [
         sort_order=40,
     ),
     DocEntry(
+        doc_id="deposit-manifests", title="Deposit layouts and Heritage Deposit Manifests",
+        category="workflows", audience="all", sort_order=15,
+        description="Choose a campaign layout, inspect entity identifiers, and access verified files and archive members.",
+        rel_path="guides/deposit_manifests.md",
+    ),
+    DocEntry(
+        doc_id="upgrade-alpha6", title="Upgrade WebHDP to v0.1.0-alpha.6",
+        category="operations", audience="operator", sort_order=39,
+        description="Migrate project files, provision the optional allocation runtime and verify grouped deposits.",
+        rel_path="guides/upgrade_alpha6.md",
+    ),
+    DocEntry(
         doc_id="upgrade-alpha5",
         title="Upgrade WebHDP to v0.1.0-alpha.5",
         category="operations",

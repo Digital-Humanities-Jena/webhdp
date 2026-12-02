@@ -585,7 +585,8 @@ def _copy_simple_record_table(
 ) -> None:
     if not _table_exists(source_cursor, table_name):
         return
-    condition = " WHERE snapshot_stage != 'lod_generation'" if table_name == 'zenodo_record_snapshots' else ''
+    condition = (" WHERE snapshot_stage != 'lod_generation' AND snapshot_stage NOT GLOB 'lod_generation:*'"
+                 " AND snapshot_stage NOT GLOB 'hdm_*'") if table_name == 'zenodo_record_snapshots' else ''
     rows = source_cursor.execute(f"SELECT {select_columns} FROM {table_name}{condition} ORDER BY 1 ASC").fetchall()
     if not rows:
         return
@@ -715,6 +716,21 @@ def create_sanitized_shared_export(
         replacements = _copy_source_files(source_cursor, target_cursor, target_project_id)
         _copy_zenodo_records(source_cursor, target_cursor, target_project_id, replacements)
         _copy_record_files_map(source_cursor, target_cursor, replacements)
+        # Keep published physical keys and membership usable in the read-only Explorer copy.
+        if "deposit_key" in table_columns(source_cursor, "record_files_map"):
+            for rid, fid, key in source_cursor.execute("SELECT record_id,file_id,deposit_key FROM record_files_map WHERE deposit_key IS NOT NULL"):
+                target_cursor.execute("UPDATE record_files_map SET deposit_key=? WHERE record_id=? AND file_id=?", (key,rid,fid))
+        for table, fields in (("deposit_layout_settings", "singleton,namespace,layout_json"),
+                              ("deposit_record_layout", "record_id,layout,group_key,title,namespace")):
+            _copy_simple_record_table(source_cursor, target_cursor, table_name=table, select_columns=fields, insert_columns=fields)
+        if _table_exists(source_cursor, "record_entities"):
+            from services.zenodo_metadata_normalizer import normalize_zenodo_metadata
+            for rid,key,path,fid,title,metadata in source_cursor.execute("SELECT record_id,entity_key,source_path,source_file_id,title,metadata_json FROM record_entities"):
+                shareable = normalize_zenodo_metadata(json.loads(metadata), apply_defaults=False)
+                target_cursor.execute("INSERT INTO record_entities VALUES (?,?,?,?,?,?)",
+                                      (rid,key,path,fid,title,_sanitize_json_text(json.dumps(shareable), replacements)))
+        fields = "record_id,entity_key,file_id,file_purpose,member_path"
+        _copy_simple_record_table(source_cursor, target_cursor, table_name="record_entity_files", select_columns=fields, insert_columns=fields)
         _copy_simple_record_table(
             source_cursor,
             target_cursor,

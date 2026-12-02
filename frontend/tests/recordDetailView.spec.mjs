@@ -15,6 +15,7 @@ const mocked = vi.hoisted(() => ({
     createSessionRecordVersion: vi.fn(),
   },
   pipelineService: { getPlaygroundSessionFile: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn() },
   toast: {
     success: vi.fn(),
     error: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock('@/services/submission.service.js', () => ({
   default: mocked.submissionService,
 }))
 vi.mock('@/services/pipeline.service.js', () => ({ default: mocked.pipelineService }))
-vi.mock('@/services/api', () => ({ default: { get: vi.fn().mockResolvedValue({ data: { available: false } }) } }))
+vi.mock('@/services/api', () => ({ default: mocked.api }))
 
 vi.mock('@/composables/useToast', () => ({
   useToast: () => mocked.toast,
@@ -46,6 +47,8 @@ describe('RecordDetailView', () => {
     Object.values(mocked.submissionService).forEach((fn) => fn.mockReset())
     Object.values(mocked.pipelineService).forEach((fn) => fn.mockReset())
     Object.values(mocked.toast).forEach((fn) => fn.mockReset())
+    mocked.api.get.mockReset().mockResolvedValue({ data: { status: 'pending', available: false } })
+    mocked.api.post.mockReset()
     mocked.route.params = {
       sessionId: '42',
       recordId: '9',
@@ -53,6 +56,35 @@ describe('RecordDetailView', () => {
     global.URL.createObjectURL = vi.fn(() => 'blob:record-detail')
     global.URL.revokeObjectURL = vi.fn()
     global.confirm = vi.fn(() => true)
+  })
+
+  it('scopes metadata exports and retries to the selected grouped entity', async () => {
+    mocked.submissionService.getSessionRecordDetail.mockResolvedValue({ data: { record: { local_record_id: 9, files: [] } } })
+    mocked.api.get.mockImplementation(async (url, { params } = {}) => {
+      if (!url.endsWith('/lod')) return { data: { status: 'pending' } }
+      if (params.format === 'iiif') return '{"type":"Manifest","label":{"en":["selected entity"]}}'
+      return { data: {
+        available: true, entity_keys: ['object A', 'object/B'],
+        selected_entity_key: params.entity_key || 'object A',
+        formats: { iiif: { status: 'generated', success: true }, edm: { status: 'failed', success: false } },
+      } }
+    })
+    mocked.api.post.mockResolvedValue({ data: { available: true, selected_entity_key: 'object/B', formats: {} } })
+    const wrapper = mount(RecordDetailView, { global: {
+      stubs: { RouterLink: RouterLinkStub, PlaygroundModelViewer: true, IiifManifestPreview: true },
+    } })
+    await flushPromises()
+    expect(wrapper.get('select').element.value).toBe('object A')
+    await wrapper.get('select').setValue('object/B')
+    await flushPromises()
+    expect(mocked.api.get).toHaveBeenCalledWith('/sessions/42/records/9/lod', expect.objectContaining({ params: { entity_key: 'object/B' } }))
+    await wrapper.findAll('button').find(item => item.text() === 'Preview IIIF manifest').trigger('click')
+    await flushPromises()
+    expect(mocked.api.get).toHaveBeenCalledWith('/sessions/42/records/9/lod', expect.objectContaining({ params: { entity_key: 'object/B', format: 'iiif' }, responseType: 'text' }))
+    await wrapper.findAll('button').find(item => item.text() === 'Retry incomplete formats').trigger('click')
+    await flushPromises()
+    expect(mocked.api.post).toHaveBeenCalledWith('/sessions/42/records/9/lod', {}, expect.objectContaining({ params: { entity_key: 'object/B' } }))
+    wrapper.unmount()
   })
 
   it('downloads generated models through the authenticated session endpoint and reports failures', async () => {

@@ -95,3 +95,7 @@ datasets and weights are therefore not vendored or redistributed here. Operators
 must retain the licences and usage conditions of their separately provisioned
 source and weights. The integration evaluation records the archive's identity
 and the distinction between the portable baseline and original research code.
+
+## Heritage Deposit Manifest
+
+WebHDP uses release 1.0.2 of the Heritage Deposit Manifest reference implementation by Dominik Ukolov, Digital Humanities, Friedrich-Schiller-University Jena. The wheel includes the upstream licence and notices. The software is licensed under Apache-2.0 and the specification under CC BY 4.0. [Upstream source and licensing](https://github.com/modavis-project/heritage-deposit-manifest/tree/v1.0.2)

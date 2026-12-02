@@ -4,6 +4,7 @@ import os
 from flask import Blueprint, jsonify, request
 
 from api_utils import APIResponse
+from services.deposit_manifest_discovery import discover_public_manifest, representation_query
 from services.public_oembed_service import (
     PublicRecordError,
     build_oembed_response,
@@ -41,6 +42,21 @@ def get_public_record(environment, zenodo_record_id):
     if record is None:
         return APIResponse.not_found("Published public Zenodo record was not found")
     return APIResponse.success(data=record)
+
+
+@public_bp.route("/public/records/<environment>/<zenodo_record_id>/manifest", methods=["GET"])
+def get_public_record_manifest(environment, zenodo_record_id):
+    try:
+        result = discover_public_manifest(
+            environment, zenodo_record_id, **representation_query(request.args)
+        )
+    except PublicRecordError as exc:
+        return APIResponse.validation_error(str(exc))
+
+    response, status = APIResponse.success(data=result)
+    # A new request must recheck the record's current public visibility.
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
 
 
 @public_bp.route("/oembed", methods=["GET"])

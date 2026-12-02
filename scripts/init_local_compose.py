@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create private local settings for a fresh Compose installation."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -23,13 +24,14 @@ def main():
     if args.offline:
         files.append("docker-compose.offline.yml")
     root = Path(__file__).resolve().parents[1]
+    version = json.loads((root / "version.json").read_text())["version"]
     url = f"http://127.0.0.1:{args.port}"
     settings = {
         "SECRET_KEY": secrets.token_hex(32),
         "CREDENTIAL_ENCRYPTION_KEY": secrets.token_urlsafe(32),
         "SETUP_BOOTSTRAP_TOKEN": secrets.token_urlsafe(32),
         "FLASK_ENV": "production",
-        "COMPOSE_FILE": os.pathsep.join(files), "WEBHDP_IMAGE_TAG": args.image_tag or "local-alpha5",
+        "COMPOSE_FILE": os.pathsep.join(files), "WEBHDP_IMAGE_TAG": args.image_tag or f"local-{version}",
         "FRONTEND_URL": url, "PUBLIC_BASE_URL": url, "CORS_ORIGINS": url,
         "WEBHDP_HTTP_BIND": "127.0.0.1", "WEBHDP_HTTP_PORT": str(args.port),
         "STORAGE_MODE": "server_only", "ENABLE_LOCAL_EDM_VALIDATION": "false",

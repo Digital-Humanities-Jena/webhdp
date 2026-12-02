@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from services.registry_lock import OperationConflict
 
 def snapshot(context):
     return copy.deepcopy({key: context[key] for key in (
-        'record_id', 'file_path', 'record_status', 'file_zenodo_metadata',
+        'record_id', 'file_path', 'entity_key', 'deposit_layout', 'group_key', 'group_title', 'record_status', 'file_zenodo_metadata',
         'generated_files', 'current_zenodo_draft_record_id', 'draft_result',
     ) if key in context})
 
@@ -22,12 +23,18 @@ def journal(run):
     return json.loads(run.request_json or '{}').get('_checkpoints', {}).get('records', {})
 
 
-def persist_registration(run, record_id, file_path, metadata, *, source_file_path=None):
+def _journal_key(context):
+    if context.get('deposit_layout') == 'grouped':
+        return str(context['record_id']) + ':' + hashlib.sha256(context['entity_key'].encode()).hexdigest()
+    return str(context['record_id'])
+
+
+def persist_registration(run, record_id, file_path, metadata, *, source_file_path=None, membership=None):
     """Retain registered IDs even if the worker stops before component processing."""
-    persist(run, [{'record_id': int(record_id), 'file_path': file_path,
+    persist(run, [{**(membership or {}), 'record_id': int(record_id), 'file_path': file_path,
                    'file_zenodo_metadata': metadata, 'generated_files': [],
                    '_registration_source': source_file_path or file_path,
-                   'record_status': {'record_id': int(record_id), 'file_path': file_path,
+                   'record_status': {**(membership or {}), 'record_id': int(record_id), 'file_path': file_path,
                                      'step_results': {}, 'warnings': []}}])
 
 
@@ -37,7 +44,7 @@ def persist(run, contexts, step_id=None):
     request = json.loads(run.request_json or '{}')
     records = request.setdefault('_checkpoints', {'format': 1, 'records': {}})['records']
     for context in contexts:
-        record = records.setdefault(str(context['record_id']), {'steps': {}})
+        record = records.setdefault(_journal_key(context), {'steps': {}})
         record['state'] = snapshot(context)
         if context.get('_registration_source'):
             source = str(Path(context['_registration_source']).resolve())
@@ -135,7 +142,7 @@ def signature(native, step, context, execution):
 
 
 def reuse(native, previous, step, context, execution):
-    entry = (previous.get(str(context['record_id']), {}).get('steps') or {}).get(step['id'])
+    entry = (previous.get(_journal_key(context), {}).get('steps') or {}).get(step['id'])
     dependencies = {binding.get('source_step') for binding in step.get('input_bindings', []) + step.get('parameter_bindings', [])}
     dependencies.update(condition.get('source_step') for rule in (step.get('triggers') or {}).get('rules', []) for condition in rule.get('conditions', []))
     key = step.get('component_ref') or step['id']
@@ -192,7 +199,7 @@ def recovery_plan(native, run_id, user_id):
     registered_sources = {str(Path(path).resolve()) for record in records.values()
                           for path in [record['state']['file_path'], *record.get('sources', [])]}
     unregistered = [path for path in requested_sources if str(Path(path).resolve()) not in registered_sources]
-    unregistered_ids = [rid for rid in request.get('record_ids', []) if str(rid) not in records]
+    unregistered_ids = [rid for rid in request.get('record_ids', []) if rid not in {record['state']['record_id'] for record in records.values()}]
     current = {str(record['local_record_id']): record for record in read_session_records(session)}
     uncertain = set()
     from database.models import HpcAllocation
@@ -204,7 +211,8 @@ def recovery_plan(native, run_id, user_id):
         if table_exists(connection.cursor(), 'zenodo_remote_operations'):
             uncertain = {str(row[0]) for row in connection.execute("SELECT record_id FROM zenodo_remote_operations WHERE state = 'uncertain'")}
     entries = []
-    for rid, record in records.items():
+    for record in records.values():
+        rid = str(record["state"]["record_id"])
         done = record.get('steps', {})
         needs_retry = bool(record['state']['record_status'].get('error')) or any(not done.get(step['id'], {}).get('success') for step in steps)
         if not needs_retry and not whole_batch:
@@ -220,12 +228,12 @@ def recovery_plan(native, run_id, user_id):
             reason = 'Review and release the interrupted HPC allocation before retrying this run.'
         elif whole_batch and (unregistered or unregistered_ids):
             reason = 'Registration stopped before the original batch was complete. Review the remaining sources or records and prepare the complete record group.'
-        entries.append({'record_id': int(rid), 'file_path': record['state']['file_path'],
+        entries.append({'entity_key': record['state'].get('entity_key'), 'record_id': int(rid), 'file_path': record['state']['file_path'],
                         'eligible': reason is None, 'reason': reason,
                         'route': f'/sessions/{session.id}/records/{rid}',
                         'completed_steps': sum(bool(step.get('success')) for step in done.values())})
     return {'run_id': run.public_id, 'pipeline_identifier': config['identifier'], 'pipeline_version': version.version,
-            'session_id': session.id, 'records': entries, 'record_ids': [entry['record_id'] for entry in entries if entry['eligible']],
+            'session_id': session.id, 'records': entries, 'record_ids': list(dict.fromkeys(entry['record_id'] for entry in entries if entry['eligible'])),
             'is_sandbox': request.get('is_sandbox', True), 'whole_batch': whole_batch,
             'unregistered_sources': unregistered, 'unregistered_record_ids': unregistered_ids}
 

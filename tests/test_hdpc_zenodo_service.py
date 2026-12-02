@@ -2,6 +2,8 @@ import json
 import os
 import sqlite3
 
+import pytest
+
 from services.hdpc_local_service import add_local_source_files, create_local_record_with_metadata
 from services.hdpc_zenodo_service import (
     append_community_to_record,
@@ -11,6 +13,12 @@ from services.hdpc_zenodo_service import (
     remove_community_from_record,
     upload_files_for_deposition,
 )
+
+
+@pytest.fixture(autouse=True)
+def legacy_deposit_workflow(monkeypatch):
+    """These compatibility cases exercise deposits created without an HDM selection."""
+    monkeypatch.setenv("WEBHDP_HDM_ENABLED", "false")
 
 
 class _DummyResponse:

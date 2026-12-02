@@ -378,6 +378,8 @@ class ProjectService:
         hdpc_path: str | None = None,
         access_token: str | None = None,
         reference_record: Dict[str, Any] | None = None,
+        deposit_members: List[Dict[str, Any]] | None = None,
+        deposit_group: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """
         Prepare a version draft and register the current local file set without uploading files yet.
@@ -403,7 +405,7 @@ class ProjectService:
         if not candidate_hdpc_path:
             raise FileNotFoundError("prepare_new_version_draft requires a local .hdpc context")
 
-        return prepare_local_new_version_draft(
+        result = prepare_local_new_version_draft(
             candidate_hdpc_path,
             concept_rec_id=concept_rec_id,
             is_sandbox=is_sandbox,
@@ -412,6 +414,12 @@ class ProjectService:
             access_token=access_token,
             reference_record=reference_record,
         )
+        if result.get("success") and deposit_members:
+            from services.deposit_layout_service import refresh_version_members
+            local_id = result.get("new_local_record_id") or result["local_record_db_id"]
+            namespace = ((reference_record or {}).get("deposit_membership") or {}).get("namespace")
+            refresh_version_members(candidate_hdpc_path, local_id, deposit_group, deposit_members, namespace)
+        return result
 
     def add_source_files(
         self,

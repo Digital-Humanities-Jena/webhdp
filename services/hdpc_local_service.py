@@ -573,6 +573,7 @@ def _read_record_file_maps(
         "upload_timestamp",
     ]
     optional_columns = [
+        "deposit_key",
         "zenodo_file_id",
         "zenodo_file_key",
         "zenodo_file_checksum",
@@ -1269,20 +1270,25 @@ def read_hdpc_file_hierarchy(hdpc_path: str, file_id: int) -> dict[str, Any] | N
     return _find_node(file_tree)
 
 
-def read_hdpc_record_inputs(hdpc_path: str, record_id: int) -> list[dict[str, Any]]:
+def read_hdpc_record_inputs(hdpc_path: str, record_id: int, *, entity_key: str | None = None) -> list[dict[str, Any]]:
     """Include unpacked descendants of upload archives needed by processors."""
     conn = connect_hdpc(hdpc_path, readonly=True, timeout=30, row_factory=sqlite3.Row)
     try:
+        seed = "SELECT file_id FROM record_files_map WHERE record_id = ?"
+        params = [int(record_id)]
+        if entity_key:
+            seed = "SELECT file_id FROM record_entity_files WHERE record_id=? AND entity_key=? AND file_purpose IN ('main','source','source_bundle')"
+            params.append(entity_key)
         return [dict(row) for row in conn.execute(
-            """WITH RECURSIVE inputs(file_id) AS (
-                SELECT file_id FROM record_files_map WHERE record_id = ?
+            f"""WITH RECURSIVE inputs(file_id) AS (
+                {seed}
                 UNION
                 SELECT sf.file_id FROM source_files sf
                 JOIN inputs ON sf.parent_file_id = inputs.file_id
             )
             SELECT sf.* FROM source_files sf JOIN inputs ON inputs.file_id = sf.file_id
             WHERE sf.pipeline_source IN ('scan', 'ingestion')""",
-            (int(record_id),),
+            params,
         ).fetchall()]
     finally:
         conn.close()
@@ -1320,6 +1326,7 @@ def _normalize_hdpc_record_files(items: list[dict[str, Any]]) -> list[dict[str, 
                 "step_source": (item.get("source_file") or {}).get("step_source"),
                 "validation_report_json": _json_loads((item.get("source_file") or {}).get("validation_report_json"), {}),
                 "file_purpose": item.get("file_purpose"),
+                "deposit_key": item.get("deposit_key"),
                 "upload_status": item.get("upload_status"),
                 "upload_timestamp": item.get("upload_timestamp"),
                 "upload_error": item.get("upload_error"),
@@ -1378,7 +1385,7 @@ def _latest_same_concept_record_payload(records: list[dict[str, Any]], current_r
     files = metadata_files if isinstance(metadata_files, list) and metadata_files else [
         {
             "filename": item.get("filename"),
-            "key": item.get("zenodo_file_key") or item.get("filename"),
+            "key": item.get("zenodo_file_key") or item.get("deposit_key") or item.get("filename"),
             "checksum": item.get("zenodo_file_checksum"),
             "filesize": item.get("zenodo_file_size"),
             "links": item.get("file_links") or {},
@@ -1644,7 +1651,7 @@ def read_hdpc_latest_published_record_files(
             files.append(
                 {
                     "filename": item.get("filename"),
-                    "key": item.get("zenodo_file_key") or item.get("filename"),
+                    "key": item.get("zenodo_file_key") or item.get("deposit_key") or item.get("filename"),
                     "checksum": item.get("zenodo_file_checksum"),
                     "filesize": item.get("zenodo_file_size"),
                     "links": item.get("file_links") or {},
@@ -2107,6 +2114,8 @@ def create_local_record_with_metadata(
     access_token: str | None = None,
     persist_access_token: bool = False,
     record_origin: str | None = DEFAULT_RECORD_ORIGIN,
+    deposit_members: list[dict] | None = None,
+    deposit_group: dict | None = None,
 ) -> dict[str, Any]:
     conn = connect_hdpc(hdpc_path, timeout=30, row_factory=sqlite3.Row)
     try:
@@ -2185,6 +2194,17 @@ def create_local_record_with_metadata(
             """,
             (now_iso, int(file_id)),
         )
+        if deposit_members:
+            from services.deposit_layout_service import register_members
+            register_members(cursor, local_record_id, "grouped" if deposit_group else "per_entity",
+                             deposit_group["key"] if deposit_group else None, title, deposit_members)
+            from services.deposit_layout_service import entity_identity
+            for member in deposit_members:
+                result = _associate_files(conn, project_id, member["paths_to_associate"], local_record_id,
+                                          "ingestion", "source_file_registration", entity_key=entity_identity(member),
+                                          bundle_members=member.get("bundle_members"))
+                if not result["success"]:
+                    raise ValueError("A deposit member file could not be registered: " + ", ".join(result["errors"]))
         conn.commit()
         return {
             "success": True,
@@ -2204,129 +2224,139 @@ def add_local_source_files(
     pipeline_name: str | None = None,
     step_name: str | None = None,
     validation_reports: dict[str, Any] | None = None,
+    entity_key: str | None = None,
+    bundle_members: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    conn = connect_hdpc(hdpc_path, timeout=30, row_factory=sqlite3.Row)
-    try:
+    with connect_hdpc(hdpc_path, timeout=30, row_factory=sqlite3.Row) as conn:
         project_id = _ensure_local_project_schema(conn, hdpc_path)
-        cursor = conn.cursor()
-        added_count = 0
-        skipped_existing_path = 0
-        errors_count = 0
-        errors: list[str] = []
-        associated_source_file_id = None
-        if record_id_to_associate is not None:
-            row = cursor.execute(
-                "SELECT source_file_id FROM zenodo_records WHERE record_id = ?",
-                (int(record_id_to_associate),),
-            ).fetchone()
-            associated_source_file_id = int(row[0]) if row and row[0] is not None else None
+        return _associate_files(conn, project_id, absolute_file_paths, record_id_to_associate, pipeline_name,
+                                step_name, validation_reports, entity_key, bundle_members)
 
-        for raw_path in absolute_file_paths or []:
-            if not isinstance(raw_path, str) or not raw_path.strip():
-                continue
-            normalized_path = os.path.normpath(raw_path.strip())
-            if not os.path.isfile(normalized_path):
-                errors.append(f"Path is not a file: {raw_path}")
-                errors_count += 1
-                continue
 
-            existing = cursor.execute(
-                "SELECT file_id, sha256_hash FROM source_files WHERE absolute_path = ? LIMIT 1",
-                (normalized_path,),
-            ).fetchone()
-            if existing:
-                file_id = int(existing[0])
-                skipped_existing_path += 1
-                current_hash = _file_sha256(normalized_path)
-                if str(existing[1] or "") != current_hash:
-                    cursor.execute(
-                        "UPDATE source_files SET sha256_hash = ?, size_bytes = ? WHERE file_id = ?",
-                        (current_hash, os.path.getsize(normalized_path), file_id),
-                    )
-                    cursor.execute(
-                        "UPDATE record_files_map SET upload_status = 'pending', upload_timestamp = NULL WHERE file_id = ? AND upload_status NOT IN ('disabled', 'removal_pending')",
-                        (file_id,),
-                    )
-            else:
-                file_type = "source" if pipeline_name in (None, "", "ingestion") else "generated"
-                file_id = _get_or_create_source_file(
-                    cursor,
-                    project_id=project_id,
-                    absolute_path=normalized_path,
-                    pipeline_source=pipeline_name,
-                    step_source=step_name,
-                    file_type=file_type,
-                    status="pending",
-                )
-                added_count += 1
+def _associate_files(conn, project_id, absolute_file_paths, record_id_to_associate, pipeline_name,
+                     step_name, validation_reports=None, entity_key=None, bundle_members=None):
+    cursor = conn.cursor()
+    added_count = 0
+    skipped_existing_path = 0
+    errors_count = 0
+    errors: list[str] = []
+    associated_source_file_id = None
+    if record_id_to_associate is not None:
+        row = cursor.execute(
+            "SELECT source_file_id FROM zenodo_records WHERE record_id = ?",
+            (int(record_id_to_associate),),
+        ).fetchone()
+        associated_source_file_id = int(row[0]) if row and row[0] is not None else None
 
-            validation_report = None
-            if isinstance(validation_reports, dict):
-                validation_report = (
-                    validation_reports.get(normalized_path)
-                    or validation_reports.get(raw_path)
-                    or validation_reports.get(os.path.basename(normalized_path))
-                )
-            if validation_report is not None and "validation_report_json" in _table_columns(cursor, "source_files"):
+    for raw_path in absolute_file_paths or []:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        normalized_path = os.path.normpath(raw_path.strip())
+        if not os.path.isfile(normalized_path):
+            errors.append(f"Path is not a file: {raw_path}")
+            errors_count += 1
+            continue
+
+        existing = cursor.execute(
+            "SELECT file_id, sha256_hash FROM source_files WHERE absolute_path = ? LIMIT 1",
+            (normalized_path,),
+        ).fetchone()
+        if existing:
+            file_id = int(existing[0])
+            skipped_existing_path += 1
+            current_hash = _file_sha256(normalized_path)
+            if str(existing[1] or "") != current_hash:
                 cursor.execute(
-                    """
-                    UPDATE source_files
-                    SET validation_report_json = ?, error_message = ?
-                    WHERE file_id = ?
-                    """,
-                    (
-                        json.dumps(validation_report, sort_keys=True),
-                        _validation_error_message(validation_report),
-                        file_id,
-                    ),
+                    "UPDATE source_files SET sha256_hash = ?, size_bytes = ? WHERE file_id = ?",
+                    (current_hash, os.path.getsize(normalized_path), file_id),
                 )
-
-            if record_id_to_associate is not None:
-                file_purpose = "main" if associated_source_file_id == file_id else "generated"
-                relative_row = cursor.execute(
-                    "SELECT relative_path, filename FROM source_files WHERE file_id = ?",
+                cursor.execute(
+                    "UPDATE record_files_map SET upload_status = 'pending', upload_timestamp = NULL WHERE file_id = ? AND upload_status NOT IN ('disabled', 'removal_pending')",
                     (file_id,),
-                ).fetchone()
-                safe_file_path = (
-                    str(relative_row[0] or relative_row[1] or os.path.basename(normalized_path)).strip()
-                    if relative_row
-                    else os.path.basename(normalized_path)
                 )
-                cursor.execute(
-                    """
-                    INSERT INTO record_files_map (
-                        record_id,
-                        file_id,
-                        file_path,
-                        file_purpose,
-                        upload_status,
-                        upload_timestamp
-                    ) VALUES (?, ?, ?, ?, 'pending', ?)
-                    ON CONFLICT(record_id, file_id)
-                    DO UPDATE SET
-                        file_path = excluded.file_path,
-                        file_purpose = excluded.file_purpose,
-                        upload_status = CASE
-                            WHEN record_files_map.upload_status = 'validation_pending_uploaded' THEN 'uploaded'
-                            WHEN record_files_map.upload_status IN ('validation_pending', 'disabled', 'removal_pending') THEN 'pending'
-                            ELSE record_files_map.upload_status END
-                    """,
-                    (
-                        int(record_id_to_associate),
-                        file_id,
-                        safe_file_path,
-                        file_purpose,
-                        _utc_now_iso(),
-                    ),
-                )
-        conn.commit()
-        return {
-            "success": errors_count == 0,
-            "message": "File addition process completed.",
-            "added_count": added_count,
-            "skipped_existing_path": skipped_existing_path,
-            "errors_count": errors_count,
-            "errors": errors,
-        }
-    finally:
-        conn.close()
+        else:
+            file_type = "source" if pipeline_name in (None, "", "ingestion") else "generated"
+            file_id = _get_or_create_source_file(
+                cursor,
+                project_id=project_id,
+                absolute_path=normalized_path,
+                pipeline_source=pipeline_name,
+                step_source=step_name,
+                file_type=file_type,
+                status="pending",
+            )
+            added_count += 1
+
+        validation_report = None
+        if isinstance(validation_reports, dict):
+            validation_report = (
+                validation_reports.get(normalized_path)
+                or validation_reports.get(raw_path)
+                or validation_reports.get(os.path.basename(normalized_path))
+            )
+        if validation_report is not None and "validation_report_json" in _table_columns(cursor, "source_files"):
+            cursor.execute(
+                """
+                UPDATE source_files
+                SET validation_report_json = ?, error_message = ?
+                WHERE file_id = ?
+                """,
+                (
+                    json.dumps(validation_report, sort_keys=True),
+                    _validation_error_message(validation_report),
+                    file_id,
+                ),
+            )
+
+        if record_id_to_associate is not None:
+            file_purpose = "main" if associated_source_file_id == file_id else "generated"
+            relative_row = cursor.execute(
+                "SELECT relative_path, filename FROM source_files WHERE file_id = ?",
+                (file_id,),
+            ).fetchone()
+            safe_file_path = (
+                str(relative_row[0] or relative_row[1] or os.path.basename(normalized_path)).strip()
+                if relative_row
+                else os.path.basename(normalized_path)
+            )
+            cursor.execute(
+                """
+                INSERT INTO record_files_map (
+                    record_id,
+                    file_id,
+                    file_path,
+                    file_purpose,
+                    upload_status,
+                    upload_timestamp
+                ) VALUES (?, ?, ?, ?, 'pending', ?)
+                ON CONFLICT(record_id, file_id)
+                DO UPDATE SET
+                    file_path = excluded.file_path,
+                    file_purpose = excluded.file_purpose,
+                    upload_status = CASE
+                        WHEN record_files_map.upload_status = 'validation_pending_uploaded' THEN 'uploaded'
+                        WHEN record_files_map.upload_status IN ('validation_pending', 'disabled', 'removal_pending') THEN 'pending'
+                        ELSE record_files_map.upload_status END
+                """,
+                (
+                    int(record_id_to_associate),
+                    file_id,
+                    safe_file_path,
+                    file_purpose,
+                    _utc_now_iso(),
+                ),
+            )
+            if entity_key is not None:
+                from services.deposit_layout_service import link_file
+                member_path = (bundle_members or {}).get(normalized_path)
+                purpose = "source" if pipeline_name in {None, "", "ingestion"} else "generated"
+                link_file(cursor, int(record_id_to_associate), entity_key, file_id,
+                          os.path.basename(normalized_path), "source_bundle" if member_path else purpose, member_path)
+    return {
+        "success": errors_count == 0,
+        "message": "File addition process completed.",
+        "added_count": added_count,
+        "skipped_existing_path": skipped_existing_path,
+        "errors_count": errors_count,
+        "errors": errors,
+    }

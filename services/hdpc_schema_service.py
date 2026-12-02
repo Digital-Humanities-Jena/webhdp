@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 
-HDPC_SCHEMA_VERSION = "webhdp-local-2"
+HDPC_SCHEMA_VERSION = "webhdp-local-3"
 HDPC_SCHEMA_META_TABLE = "hdpc_schema_meta"
 CORE_TABLES = (
     "project_info",
@@ -120,6 +120,7 @@ _CANONICAL_TABLE_COLUMNS = {
         "file_id",
         "file_path",
         "file_purpose",
+        "deposit_key",
         "zenodo_file_id",
         "zenodo_file_key",
         "zenodo_file_checksum",
@@ -421,6 +422,7 @@ def _record_files_map_sql(table_name: str = "record_files_map") -> str:
             file_id INTEGER NOT NULL,
             file_path TEXT,
             file_purpose TEXT NOT NULL DEFAULT 'main',
+            deposit_key TEXT,
             zenodo_file_id TEXT,
             zenodo_file_key TEXT,
             zenodo_file_checksum TEXT,
@@ -1068,10 +1070,11 @@ def ensure_hdpc_schema(conn: sqlite3.Connection, hdpc_path: str) -> int:
 
     _ensure_repairable_core_columns(cursor)
     ensure_column(cursor, "source_files", "validation_report_json", "TEXT")
+    ensure_column(cursor, "record_files_map", "deposit_key", "TEXT")
     ensure_column(cursor, "zenodo_records", "version_rank", "INTEGER NOT NULL DEFAULT 1")
     ensure_column(cursor, "zenodo_records", "previous_record_id", "INTEGER")
     ensure_column(cursor, "zenodo_records", "record_origin", "TEXT NOT NULL DEFAULT 'submit_pipeline'")
-    ensure_column(cursor, "project_info", "hdpc_schema_version", "TEXT NOT NULL DEFAULT 'webhdp-local-2'")
+    ensure_column(cursor, "project_info", "hdpc_schema_version", "TEXT NOT NULL DEFAULT 'webhdp-local-3'")
 
     _repair_project_ids(cursor, project_id)
     _fill_required_core_defaults(cursor, project_id)
@@ -1087,6 +1090,8 @@ def ensure_hdpc_schema(conn: sqlite3.Connection, hdpc_path: str) -> int:
     _repair_record_file_maps(cursor)
     _normalize_record_file_paths(cursor)
     _backfill_version_rank(cursor)
+    from services.deposit_layout_service import ensure_tables
+    ensure_tables(cursor)
     _write_schema_meta(cursor)
     _sync_project_schema_version(cursor)
 

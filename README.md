@@ -7,7 +7,7 @@ Zenodo workflows, and generated EDM, CIDOC-CRM, JSON-LD, IIIF, and METS/MODS out
 Canonical source repository:
 `https://github.com/Digital-Humanities-Jena/webhdp`
 
-[WebHDP v0.1.0-alpha.5](https://github.com/Digital-Humanities-Jena/webhdp/releases/tag/v0.1.0-alpha.5)
+**WebHDP v0.1.0-alpha.6** · [Release notes](RELEASE_NOTES.md) · [Upgrade guide](docs/guides/upgrade_alpha6.md)
 
 ## What WebHDP Does
 
@@ -19,6 +19,7 @@ Zenodo publication support, and persistent local `.hdpc` project state.
 
 Core capabilities:
 
+- Individual or grouped campaign deposits with edition-bound Heritage Deposit Manifests and verified archive inventories
 - Guided session workflow from source files and MSF spreadsheets to records
 - Local `.hdpc` project state for record identity, provenance, and reruns
 - Metadata extraction, mapping, normalization, and validation
@@ -37,6 +38,8 @@ Core capabilities:
 
 This is an alpha repository release. The most stable path is the predefined
 `render` pipeline and the low-resource `metadata_only` pipeline.
+
+Choose **One deposit per entity** or **Group entities in campaign deposits** in Submit. Each grouped entity keeps its identifier, attachments and metadata report. [Deposit workflow and worked example](docs/guides/deposit_manifests.md)
 
 **Advisory Intelligence is off by default.** Sites can enable rules-only mapping for EDM, physical-object CIDOC CRM, METS/MODS and Zenodo metadata. The batch workflow records the evidence for each verified or held field. CPU proposals require a separate site and session opt-in. The [two-row walkthrough](docs/guides/advisory_intelligence.md#try-the-included-worksheet) uses the included CSV and runs without an HPC account.
 
@@ -114,7 +117,7 @@ access. See the [integration and operator guide](docs/guides/webhdp_link.md),
 [three real processing examples](external_code/webhdp_link_examples/README.md).
 
 Existing installations should follow the
-[Alpha-5 upgrade guide](docs/guides/upgrade_alpha5.md) before enabling these
+[Alpha-6 upgrade guide](docs/guides/upgrade_alpha6.md) before enabling these
 optional execution paths.
 
 ## Repository Layout
@@ -137,7 +140,7 @@ A new local installation needs Docker Engine or Docker Desktop with Compose, Pyt
 
 ## Get Started: Local Docker
 
-Start in the source directory from the `v0.1.0-alpha.5` tag or the extracted release archive. The GitHub release includes the source, the offline image kit and checksums. [Downloads](https://github.com/Digital-Humanities-Jena/webhdp/releases/tag/v0.1.0-alpha.5)
+Start in a checkout of `v0.1.0-alpha.6` or the matching source archive. Use the connected build instructions below, or the offline instructions with an image kit for this exact release.
 
 For a **connected build from source**, run the following in a fresh installation directory.
 

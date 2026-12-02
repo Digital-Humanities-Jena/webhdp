@@ -132,7 +132,7 @@ def job_file(job_id, filename):
     if not owned:
         return APIResponse.not_found("Result file")
     job = queue.serialize(owned[0])
-    results = job.get("records") or [job]
+    results = [job, *job.get("records", [])]
     allowed = {item.get("path", item["name"]) for record in results for item in record.get("files", [])}
     if filename not in allowed:
         return APIResponse.not_found("Result file")
@@ -191,6 +191,22 @@ def _read_input(user):
         raise queue.QueueError("Choose one tutorial sample with its original metadata spreadsheet.")
     if sample and sample["format"] == "batch" and mode != "archive":
         raise queue.QueueError("The batch sample needs its original metadata spreadsheet.")
+    layout = request.form.get("deposit_layout", "per_entity")
+    group_title = request.form.get("group_title", "").strip()
+    if layout not in {"per_entity", "grouped"}:
+        raise queue.QueueError("Choose one deposit per model or a grouped deposit.")
+    if layout == "grouped":
+        if not sample or sample["format"] != "batch" or run_mode != "sandbox":
+            raise queue.QueueError("Grouped deposits require the official multi-model Sandbox sample.")
+        if not group_title or len(group_title) > 250 or not group_title.isprintable() or any(c in group_title for c in "<>"):
+            raise queue.QueueError("Give the grouped deposit a plain-text title of up to 250 characters.")
+        from services.lod_reliability import assert_public_document
+        try:
+            assert_public_document(group_title)
+        except ValueError as exc:
+            raise queue.QueueError(str(exc)) from exc
+    elif group_title:
+        raise queue.QueueError("A group title applies only to a grouped deposit.")
     msf_suffix = Path(msf.filename).suffix.lower() if msf else ""
     if msf:
         size = msf.stream.seek(0, os.SEEK_END)
@@ -208,6 +224,10 @@ def _read_input(user):
                   "original_filename": Path(archive.filename).name if archive else None,
                   "run_mode": run_mode, "metadata_source": mode,
                   "metadata": metadata if mode == "form" else {}}
+    parameters["deposit_layout"] = layout
+    if layout == "grouped":
+        # Old workers cannot interpret this input as three independently authorized drafts.
+        parameters.update(grouped_sample_id=sample_id, sample_id=None, group_title=group_title, title=group_title)
     if run_mode == "practice":
         # Keep the sample out of the Sandbox input fields so an old worker cannot deposit it.
         parameters["practice_sample_id"] = sample_id
@@ -225,6 +245,8 @@ def submit_job():
         return APIResponse.error("WORKER_OFFLINE", "Model processing is temporarily unavailable.", 503)
     try:
         request_key, archive, msf, parameters = _read_input(user)
+        if parameters.get("grouped_sample_id") and not queue.group_worker_ready(base):
+            return APIResponse.error("WORKER_OFFLINE", "Grouped model processing is temporarily unavailable.", 503)
         if parameters["run_mode"] == "practice":
             if not queue.practice_worker_ready(base):
                 return APIResponse.error("WORKER_OFFLINE", "Tutorial processing is temporarily unavailable.", 503)
@@ -237,7 +259,7 @@ def submit_job():
             workspace = base / job_id
             try:
                 workspace.mkdir(mode=0o700)
-                if archive and not parameters.get("sample_id"):
+                if archive and not (parameters.get("sample_id") or parameters.get("grouped_sample_id")):
                     with (workspace / ("model" + parameters["extension"])).open("wb") as stream:
                         shutil.copyfileobj(archive.stream, stream)
                 if msf:

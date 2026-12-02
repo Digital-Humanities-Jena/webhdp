@@ -93,7 +93,7 @@ def validate_receipt(receipt):
             and receipt.get("publication_attempted") is False and receipt.get("publication_status") == "unpublished_draft", "The receipt must describe an unpublished Sandbox draft.")
     require(receipt.get("draft_url") == f"{SANDBOX}/uploads/{identity}", "The receipt draft URL does not match the fixed Sandbox destination.")
     files = receipt.get("files")
-    require(isinstance(files, list) and len(files) == 5, "The model draft receipt must declare exactly five files.")
+    require(isinstance(files, list) and len(files) == 6, "The model draft receipt must declare the manifest and five payload files.")
     for item in files:
         require(isinstance(item, dict), "Receipt files must be objects.")
         name = item.get("name")
@@ -101,6 +101,7 @@ def validate_receipt(receipt):
         require(type(item.get("size")) is int and 0 < item["size"] <= MAX_FILE_BYTES, "A receipt file size is outside the component's 1-byte to 100-MiB limit.")
         require(isinstance(item.get("sha256"), str) and bool(re.fullmatch(r"[a-f0-9]{64}", item["sha256"])), "The receipt contains an invalid SHA-256 checksum.")
     require(len({item["name"] for item in files}) == len(files), "The receipt contains duplicate filenames.")
+    require(any(f["name"] == "ro-crate-metadata.json" for f in files), "The receipt lacks the root manifest.")
     return identity, files
 
 

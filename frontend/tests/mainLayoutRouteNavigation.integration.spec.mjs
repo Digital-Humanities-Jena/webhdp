@@ -45,7 +45,9 @@ describe('MainLayout detail route navigation', () => {
     mocked.submissionService.getSessionRecordDetail.mockImplementation(async (sessionId, recordId) => ({ data: {
       record: { local_record_id: recordId, record_title: `Model ${sessionId}/${recordId}`, record_status: 'draft', files: [] },
     } }))
-    mocked.api.get.mockResolvedValue({ data: { available: false } })
+    mocked.api.get.mockImplementation(async (endpoint) => ({
+      data: endpoint.endsWith('/manifest') ? { status: 'pending' } : { available: false },
+    }))
   })
 
   afterEach(() => {
@@ -94,7 +96,7 @@ describe('MainLayout detail route navigation', () => {
     expect(wrapper.text()).toContain('Model in session 43')
     expect(wrapper.text()).not.toContain('Model in session 42')
 
-    const search = wrapper.find('input[placeholder="Search title, DOI, record ID..."]')
+    const search = wrapper.find('input[aria-label="Search record title, group, DOI or ID"]')
     await search.setValue('Model')
     await router.push('/sessions/43/records?view=files')
     await flushPromises()
@@ -112,7 +114,8 @@ describe('MainLayout detail route navigation', () => {
     await flushPromises()
 
     expect(mocked.submissionService.getSessionRecordDetail).toHaveBeenLastCalledWith(42, 10)
-    expect(mocked.api.get).toHaveBeenLastCalledWith('/sessions/42/records/10/lod', { suppressGlobalError: true })
+    expect(mocked.api.get).toHaveBeenCalledWith('/sessions/42/records/10/lod', { params: {}, suppressGlobalError: true })
+    expect(mocked.api.get).toHaveBeenCalledWith('/sessions/42/records/10/manifest', expect.objectContaining({ params: { page: 1 } }))
     expect(wrapper.text()).toContain('Model 42/10')
     expect(wrapper.text()).not.toContain('Model 42/9')
 

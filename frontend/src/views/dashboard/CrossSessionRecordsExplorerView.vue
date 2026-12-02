@@ -50,11 +50,11 @@
       </div>
 
       <div class="bg-white rounded-xl border border-slate-200 p-4">
-        <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-6 gap-3">
           <input
             v-model="filters.q"
             type="text"
-            placeholder="Search title, DOI, IDs, owner..."
+            placeholder="Search title, group, DOI, IDs or owner"
             class="px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-cyan-200"
             @keyup.enter="loadRecords"
           />
@@ -66,6 +66,11 @@
             <option value="published">Published</option>
             <option value="draft">Draft</option>
             <option value="other">Other</option>
+          </select>
+          <select v-model="filters.layout" aria-label="Deposit layout filter" class="rounded-lg border border-slate-300 bg-white px-3 py-2">
+            <option value="all">All layouts</option>
+            <option value="per_entity">One deposit per entity</option>
+            <option value="grouped">Grouped deposits</option>
           </select>
           <input
             v-model.number="filters.session_id"
@@ -179,10 +184,11 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100 bg-white">
-                <tr v-for="record in records" :key="`${record.session_id}-${record.local_record_id}`" class="hover:bg-slate-50">
+                <tr v-for="record in visibleRecords" :key="`${record.session_id}-${record.local_record_id}`" class="hover:bg-slate-50">
                   <td class="px-4 py-3 align-top">
                     <p class="text-sm font-medium text-slate-900">{{ record.record_title || 'Untitled record' }}</p>
                     <p class="text-xs text-slate-500">Local #{{ record.local_record_id }}</p>
+                    <p v-if="record.deposit_layout?.layout === 'grouped'" class="break-all text-xs text-slate-600">{{ record.deposit_layout.group_key }} · {{ record.deposit_layout.entity_count }} {{ record.deposit_layout.entity_count === 1 ? 'entity' : 'entities' }}</p>
                   </td>
                   <td class="px-4 py-3 align-top">
                     <span class="px-2 py-1 text-xs rounded-full border" :class="statusClass(record.record_status)">
@@ -235,6 +241,7 @@
               </tbody>
             </table>
           </div>
+          <ListPager v-model:page="recordPage" :pages="recordPages" label="Explorer record pages" class="px-4" />
         </div>
       </div>
     </div>
@@ -245,6 +252,7 @@
 import { computed, onMounted, ref } from 'vue'
 import submissionService from '@/services/submission.service.js'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import ListPager from '@/components/ui/ListPager.vue'
 import Alert from '@/components/ui/Alert.vue'
 import { useToast } from '@/composables/useToast'
 import { buildDatasetRoute } from '@/utils/datasetKey.js'
@@ -261,6 +269,7 @@ const importing = ref(false)
 const filters = ref({
   q: '',
   status: 'all',
+  layout: 'all',
   session_id: null,
   sort: 'updated_desc',
   limit_sessions: 25,
@@ -269,6 +278,10 @@ const filters = ref({
 
 const summary = computed(() => payload.value?.summary || {})
 const records = computed(() => payload.value?.records || [])
+const recordPage = ref(1)
+const recordPageSize = 25
+const recordPages = computed(() => Math.ceil(records.value.length / recordPageSize))
+const visibleRecords = computed(() => records.value.slice((recordPage.value - 1) * recordPageSize, recordPage.value * recordPageSize))
 const sessionWarnings = computed(() => payload.value?.session_warnings || [])
 
 const formatDate = (dateString) => {
@@ -291,6 +304,7 @@ const buildParams = () => {
     limit_sessions: filters.value.limit_sessions,
     max_records: filters.value.max_records,
   }
+  if (filters.value.layout !== 'all') params.layout = filters.value.layout
   if (filters.value.session_id) {
     params.session_id = Number(filters.value.session_id)
   }
@@ -298,6 +312,7 @@ const buildParams = () => {
 }
 
 const loadRecords = async () => {
+  recordPage.value = 1
   loading.value = true
   error.value = ''
 
@@ -358,6 +373,7 @@ const resetFilters = () => {
   filters.value = {
     q: '',
     status: 'all',
+    layout: 'all',
     session_id: null,
     sort: 'updated_desc',
     limit_sessions: 25,

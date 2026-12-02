@@ -13,6 +13,7 @@ services:
       - ./app:/app/app:ro  # Dev: mount app code for hot reload
       - ./tests:/app/tests:ro # Dev: mount tests
     environment:
+      - WEBHDP_HDM_REMOTE_PYTHON=${WEBHDP_HDM_REMOTE_PYTHON:-python3}
       - HPC_HOST=hpc-login.example.edu
       - HPC_USER=webhdp-user
       - WEBHDP_ADVISORY_RUNTIME_ROOT=${WEBHDP_ADVISORY_RUNTIME_ROOT:-}

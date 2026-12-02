@@ -302,7 +302,7 @@ clients `photo-lab-draco` and `model-depot-sandbox`. Reconstruction Testlab sele
 `link-photogrammetry`: genuine COLMAP reconstruction through the centrally
 configured HPC-Link gateway on Draco. Model Depot selects
 `link-model-sandbox-draft`: OBJ preparation followed by a real **unpublished**
-Zenodo Sandbox draft upload and download verification. MMIC-Transformer retains its
+Zenodo Sandbox draft upload and download verification. The uploader adds a root Heritage Deposit Manifest to the five prepared payload files and verifies every downloaded file against its local SHA-256. MMIC-Transformer retains its
 HMSM pipeline. Starting the launcher installs definitions; a processing job is
 submitted only through the application or validation script.
 

@@ -60,7 +60,7 @@ from services.component_index_service import ComponentIndexService
 from services.hpc_component_installer_service import ComponentInstallerService
 from services.zenodo_config_service import ZenodoConfigService
 from services.hdpc_provenance_service import build_hdpc_provenance
-from services.model_publication_accounts import demo_sign_in_allowed, is_demo, register_demo_jwt_scope
+from services.model_publication_accounts import register_demo_jwt_scope
 from database.seed_edm_templates import seed_templates as seed_edm_templates
 from database.seed_iiif_templates import seed_iiif_templates
 from database.seed_mets_mods_templates import seed_mets_templates
@@ -219,27 +219,8 @@ def missing_token_callback(error):
 
 @jwt.token_in_blocklist_loader
 def check_if_token_revoked(jwt_header, jwt_payload):
-    from database.models import TokenBlocklist
-    jti = jwt_payload["jti"]
-    token = db.session.query(TokenBlocklist.id).filter_by(jti=jti).scalar()
-    if token is not None:
-        return True
-
-    identity = jwt_payload.get("sub")
-    try:
-        user_id = int(identity)
-    except (TypeError, ValueError):
-        return True
-
-    user = db.session.get(User, user_id)
-    if not user or not user.is_verified:
-        return True
-
-    if is_demo(user) and not demo_sign_in_allowed(user):
-        return True
-
-    token_version = int(jwt_payload.get("token_version", 0) or 0)
-    return token_version != int(user.token_version or 0)
+    from services.user_auth_state import token_revoked
+    return token_revoked(jwt_payload)
 
 
 @jwt.revoked_token_loader

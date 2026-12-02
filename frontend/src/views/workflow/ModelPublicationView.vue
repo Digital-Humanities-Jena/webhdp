@@ -130,6 +130,16 @@
           </div>
         </section>
 
+        <fieldset v-if="reviewSample?.format === 'batch' && !practice" class="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
+          <legend class="px-1 text-lg font-semibold">Sandbox deposit layout</legend>
+          <label class="block text-sm"><input v-model="depositLayout" type="radio" value="per_entity" /> One draft per model</label>
+          <label class="mt-2 block text-sm"><input v-model="depositLayout" type="radio" value="grouped" /> One draft for all three models</label>
+          <label v-if="depositLayout === 'grouped'" class="mt-3 block text-sm font-semibold">
+            Grouped deposit title
+            <input v-model.trim="groupTitle" maxlength="250" required class="metadata-input" />
+          </label>
+        </fieldset>
+
         <ModelPublicationMetadata
           v-if="reviewSample?.records?.length" :key="reviewSample.id" ref="selectedSampleSummary" :sample="reviewSample"
         />
@@ -152,13 +162,14 @@
         <div class="flex flex-wrap items-center gap-3">
           <button type="submit" :disabled="submitting || !canSubmit"
             class="rounded-md bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600">
-            {{ submitting ? 'Sending model…' : practice ? 'Run practice pipeline' : reviewSample?.format === 'batch' ? 'Prepare 3 Sandbox drafts' : 'Prepare Sandbox draft' }}
+            {{ submitting ? 'Sending model…' : practice ? 'Run practice pipeline' : groupedBatch ? 'Prepare grouped Sandbox draft' : reviewSample?.format === 'batch' ? 'Prepare 3 Sandbox drafts' : 'Prepare Sandbox draft' }}
           </button>
           <p class="text-sm text-slate-600">
             <template v-if="processingOffline">You can set up your request while the worker is offline.</template>
             <template v-else-if="practice && activeJob">Your current practice request is still running.</template>
             <template v-else-if="practice">You can follow the queue, review the repairs, and download the result in WebHDP.</template>
             <template v-else-if="demoAccount && activeJob">Wait for your current request before starting another.</template>
+            <template v-else-if="groupedBatch">Creates one private draft with separate model descriptions and a shared manifest.</template>
             <template v-else-if="reviewSample?.format === 'batch'">Creates one private draft per model.</template>
             <template v-else>Creates a private draft for review.</template>
           </p>
@@ -217,6 +228,9 @@ const checkingArchive = ref(false)
 const batchSample = computed(() => samples.value.find(sample => sample.format === 'batch'))
 const singleSamples = computed(() => samples.value.filter(sample => sample.format !== 'batch'))
 const reviewSample = computed(() => mode.value === 'sample' ? selectedSample.value : uploadedSample.value)
+const depositLayout = ref('per_entity')
+const groupTitle = ref('')
+const groupedBatch = computed(() => !props.practice && reviewSample.value?.format === 'batch' && depositLayout.value === 'grouped')
 const msf = ref(null)
 const msfError = ref('')
 const metadataSource = ref('form')
@@ -229,6 +243,7 @@ const queue = ref(null)
 const queueUnavailable = ref(false)
 const processingOffline = computed(() => (queueUnavailable.value ? availability.value?.ready : queue.value?.ready ?? availability.value?.ready) === false)
 const canSubmit = computed(() => {
+  if (groupedBatch.value && !groupTitle.value) return false
   const ready = props.practice ? availability.value?.practice_ready : availability.value?.credential_ready
   if (!ready || availabilityError.value || processingOffline.value || ((demoAccount.value || props.practice) && activeJob.value)) return false
   return mode.value === 'sample' ? Boolean(selectedSample.value) : Boolean(archive.value && !checkingArchive.value && (demoAccount.value ? uploadedSample.value : uploadedSample.value?.format === 'batch' || metadataSource.value !== 'upload' || msf.value))
@@ -341,7 +356,7 @@ function focusInView(element) {
   element.scrollIntoView({ block: 'center' })
 }
 
-watch([mode, selectedSample, archive, msf, metadataSource, metadata], () => {
+watch([mode, selectedSample, archive, msf, metadataSource, metadata, depositLayout, groupTitle], () => {
   retryKey = ''
   submitError.value = ''
 }, { deep: true })
@@ -470,6 +485,10 @@ async function submit() {
   uploadPercent.value = null
   retryKey ||= crypto.randomUUID()
   const form = new FormData()
+  if (reviewSample.value?.format === 'batch' && !props.practice) {
+    form.set('deposit_layout', depositLayout.value)
+    if (groupedBatch.value) form.set('group_title', groupTitle.value)
+  }
   if (props.practice) form.set('run_mode', 'practice')
   if (mode.value === 'sample') {
     form.set('sample_id', selectedSample.value.id)

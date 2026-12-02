@@ -310,11 +310,12 @@
         </div>
 
         <div class="bg-white rounded-xl border border-slate-200 p-4">
-          <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
             <input
               v-model="searchTerm"
-              type="text"
-              placeholder="Search title, DOI, record ID..."
+              type="search"
+              aria-label="Search record title, group, DOI or ID"
+              placeholder="Search title, group, DOI or ID"
               class="px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-200"
             />
             <select
@@ -335,6 +336,11 @@
               <option value="title_asc">Title A-Z</option>
               <option value="title_desc">Title Z-A</option>
             </select>
+            <select v-model="layoutFilter" aria-label="Deposit layout filter" class="rounded-lg border border-slate-300 bg-white px-3 py-2">
+              <option value="all">All layouts</option>
+              <option value="per_entity">One deposit per entity</option>
+              <option value="grouped">Grouped deposits</option>
+            </select>
             <label class="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-700">
               <input v-model="onlyMapped" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
               Only mapped metadata
@@ -348,7 +354,7 @@
 
         <div v-else class="space-y-4">
           <article
-            v-for="record in filteredRecords"
+            v-for="record in visibleRecords"
             :key="record.local_record_id"
             class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
           >
@@ -359,6 +365,9 @@
                   <p class="mt-1 text-xs text-slate-500">
                     Local ID {{ record.local_record_id }}
                     <span v-if="record.updated_at">• Updated {{ formatDate(record.updated_at) }}</span>
+                  </p>
+                  <p v-if="record.deposit_layout?.layout === 'grouped'" class="mt-1 break-all text-xs text-slate-600">
+                    Group {{ record.deposit_layout.group_key }} · {{ record.deposit_layout.entity_count }} {{ record.deposit_layout.entity_count === 1 ? 'entity' : 'entities' }}
                   </p>
                   <router-link
                     :to="`/sessions/${route.params.sessionId}/records/${record.local_record_id}`"
@@ -464,7 +473,7 @@
                 <h4 class="text-sm font-semibold text-slate-800">Included Files ({{ record.file_count || 0 }})</h4>
                 <div v-if="!record.files?.length" class="mt-2 text-sm text-slate-500">No files linked in record map.</div>
                 <ul v-else class="mt-2 divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
-                  <li v-for="file in record.files" :key="`${record.local_record_id}-${file.file_id}-${file.filename}`" class="p-3 bg-white">
+                  <li v-for="file in record.files.slice(0, filePreviewLimit)" :key="`${record.local_record_id}-${file.file_id}-${file.filename}`" class="p-3 bg-white">
                     <div class="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <p class="text-sm font-medium text-slate-900">{{ file.filename || file.mapped_file_path }}</p>
@@ -484,6 +493,7 @@
                     </div>
                   </li>
                 </ul>
+                <router-link v-if="record.files?.length > filePreviewLimit" :to="`/sessions/${route.params.sessionId}/records/${record.local_record_id}`" class="mt-2 inline-block text-sm text-indigo-700 underline">Open the complete file inventory</router-link>
               </section>
 
               <section>
@@ -541,6 +551,7 @@
               </section>
             </div>
           </article>
+          <ListPager v-model:page="recordPage" :pages="recordPages" label="Session record pages" />
         </div>
       </div>
     </div>
@@ -554,12 +565,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import submissionService from '@/services/submission.service.js'
 import fileService from '@/services/file.service.js'
 import SessionGovernanceDrawer from '@/components/dashboard/SessionGovernanceDrawer.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import ListPager from '@/components/ui/ListPager.vue'
 import Alert from '@/components/ui/Alert.vue'
 import { useToast } from '@/composables/useToast'
 import { recordFileStatusLabel } from '@/utils/workflowState'
@@ -588,6 +600,10 @@ const searchTerm = ref('')
 const statusFilter = ref('all')
 const sortBy = ref('updated_desc')
 const onlyMapped = ref(false)
+const layoutFilter = ref('all')
+const recordPage = ref(1)
+const recordPageSize = 20
+const filePreviewLimit = 12
 
 const records = computed(() => payload.value?.records || [])
 const summary = computed(() => payload.value?.summary || {})
@@ -663,11 +679,15 @@ const filteredRecords = computed(() => {
     if (statusFilter.value === 'draft' && record.record_status !== 'draft') return false
     if (statusFilter.value === 'other' && ['published', 'draft'].includes(record.record_status)) return false
     if (onlyMapped.value && !(record.provenance?.mapping_field_count > 0)) return false
+    const layout = record.deposit_layout || {}
+    if (layoutFilter.value !== 'all' && (layout.layout || 'per_entity') !== layoutFilter.value) return false
 
     if (!term) return true
 
     const haystack = [
       record.record_title,
+      layout.title,
+      layout.group_key,
       String(record.local_record_id || ''),
       String(record.zenodo_record_id || ''),
       String(record.zenodo_doi || ''),
@@ -692,6 +712,10 @@ const filteredRecords = computed(() => {
 
   return list
 })
+const recordPages = computed(() => Math.ceil(filteredRecords.value.length / recordPageSize))
+const visibleRecords = computed(() => filteredRecords.value.slice((recordPage.value - 1) * recordPageSize, recordPage.value * recordPageSize))
+watch([searchTerm, statusFilter, sortBy, onlyMapped, layoutFilter], () => { recordPage.value = 1 })
+watch(recordPages, (pages) => { recordPage.value = Math.min(recordPage.value, Math.max(pages, 1)) })
 
 const downloadJson = () => {
   if (!payload.value) return

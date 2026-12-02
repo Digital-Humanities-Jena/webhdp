@@ -1,8 +1,8 @@
 # Future Roadmap And Planned Updates
 
-This roadmap describes work beyond `v0.1.0-alpha.5`. For current capabilities,
+This roadmap describes work beyond `v0.1.0-alpha.6`. For current capabilities,
 see the [release notes](../../RELEASE_NOTES.md) and
-[upgrade guide](upgrade_alpha5.md).
+[upgrade guide](upgrade_alpha6.md).
 
 ## Planning Principles
 

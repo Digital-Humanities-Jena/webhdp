@@ -4,7 +4,7 @@ services:
     platform: linux/amd64
     networks: [hdp-network, local-browser]
   redis:
-    image: webhdp-redis:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.5}
+    image: webhdp-redis:${WEBHDP_IMAGE_TAG:-0.1.0-alpha.6}
     platform: linux/amd64
   backend:
     platform: linux/amd64

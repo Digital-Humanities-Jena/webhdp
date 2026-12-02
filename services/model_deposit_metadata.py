@@ -154,7 +154,7 @@ def read_deposit_metadata(source_path: str, *, msf_path: Path | None = None, for
 
 def generate_deposit_metadata(
     output_dir: Path, *, draft: dict, metadata: dict, main_file_key: str,
-    additional_files: list[dict] | None = None, progress=None, is_sandbox: bool = True,
+    additional_files: list[dict] | None = None, progress=None, is_sandbox: bool = True, entity_key: str | None = None,
 ) -> dict[str, str]:
     """Generate all standard attachments using the actual Zenodo attachment keys."""
     remote_id = str(draft.get("id") or "")
@@ -185,6 +185,8 @@ def generate_deposit_metadata(
         "additional_files": [{"key": file["key"], "size": file.get("size", 0)} for file in additional_files or []],
         "allow_placeholder_thumbnail": False,
     }
+    if entity_key is not None:
+        specification["entity_key"] = entity_key
     outputs, manifest = generate_artifacts(str(output_dir), specification, lambda path, report: None, progress)
     if not all(manifest["formats"][standard]["success"] and standard in outputs for standard in FORMATS):
         failed = [FORMAT_LABELS[standard] for standard in FORMATS if standard not in outputs]

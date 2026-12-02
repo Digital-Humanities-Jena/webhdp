@@ -181,6 +181,12 @@
         <section class="bg-white rounded-xl border border-slate-200 p-5" aria-labelledby="lod-recovery-title">
           <h2 id="lod-recovery-title" class="font-semibold text-slate-900">Metadata exports</h2>
           <p class="mt-1 text-sm text-slate-600">Each format is validated before upload. Retry uses the saved settings, reuses this draft, and keeps unchanged successful exports. To apply edited mappings or templates, start a new pipeline run.</p>
+          <label v-if="lodEntityKeys.length" class="mt-3 block max-w-lg text-sm">
+            <span class="font-medium">Entity for metadata exports</span>
+            <select :value="lodEntityKey" :disabled="lodBusy" class="mt-1 block w-full rounded-md border border-slate-300 p-2" @change="selectLodEntity($event.target.value)">
+              <option v-for="key in lodEntityKeys" :key="key" :value="key">{{ key }}</option>
+            </select>
+          </label>
           <p v-if="lodError" role="alert" class="mt-2 text-red-700">{{ lodError }}</p>
           <p v-if="lodBusy" role="status" class="mt-3 text-sm text-slate-600">Generating and validating metadata. This can take a minute…</p>
           <progress v-if="lodBusy" aria-label="Metadata validation in progress" class="mt-2 w-full" />
@@ -277,13 +283,18 @@
           </section>
         </div>
 
+        <DepositManifestPanel v-if="record" eager :source-key="depositManifestKey" :load-manifest="loadDepositManifest" :download-asset="downloadDepositAsset">
+          <RouterLink v-if="publicDepositRoute" :to="publicDepositRoute" class="mt-3 inline-block text-sm text-indigo-700 underline">Open public record page</RouterLink>
+        </DepositManifestPanel>
+        <DepositEntitiesPanel v-if="record?.deposit_layout?.layout === 'grouped'" :endpoint="depositEndpoint" />
+
         <div class="grid grid-cols-1 xl:grid-cols-3 gap-5">
           <section class="xl:col-span-2 bg-white rounded-xl border border-slate-200 p-5">
             <h3 class="text-lg font-semibold text-slate-900">Included Files</h3>
             <div v-if="!(record?.files?.length)" class="mt-3 text-sm text-slate-500">No file entries found.</div>
             <ul v-else class="mt-3 divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
               <li
-                v-for="file in record.files"
+                v-for="file in visibleRecordFiles"
                 :key="`${record.local_record_id}-${file.file_id}-${file.filename}`"
                 class="p-3"
               >
@@ -307,6 +318,7 @@
                 </div>
               </li>
             </ul>
+            <ListPager v-model:page="recordFilesPage" :pages="recordFilesPages" label="Included file pages" class="mt-3" />
           </section>
 
           <section class="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
@@ -429,14 +441,19 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import DerivativeReview from '@/components/workflow/DerivativeReview.vue'
 import IiifManifestPreview from '@/components/workflow/IiifManifestPreview.vue'
 import { useRoute } from 'vue-router'
 import api from '@/services/api'
+import { downloadManifestAsset } from '@/services/manifestAssetDownload'
+import publicRecordService from '@/services/publicRecord.service'
+import DepositManifestPanel from '@/components/deposits/DepositManifestPanel.vue'
+import DepositEntitiesPanel from '@/components/deposits/DepositEntitiesPanel.vue'
 import submissionService from '@/services/submission.service.js'
 import pipelineService from '@/services/pipeline.service.js'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import ListPager from '@/components/ui/ListPager.vue'
 import Alert from '@/components/ui/Alert.vue'
 import { useToast } from '@/composables/useToast'
 import { recordFileStatusLabel } from '@/utils/workflowState'
@@ -451,6 +468,9 @@ const error = ref('')
 const versioning = ref(false)
 const previewLoaded = ref(false)
 const lodReport = ref(null)
+const lodEntityKey = ref('')
+const lodEntityKeys = ref([])
+const lodParams = () => lodEntityKey.value ? { entity_key: lodEntityKey.value } : {}
 const lodError = ref('')
 const lodBusy = ref(false)
 const iiifPreview = ref('')
@@ -460,6 +480,7 @@ const downloadingFile = ref('')
 const reconciliationBusy = ref(false)
 const reconciliationDraftId = ref('')
 const reconciliationError = ref('')
+let editionGeneration = 0
 const unresolvedOperations = computed(() => detail.value?.zenodo_status?.unresolved_operations || [])
 const canEditRecord = computed(() => detail.value?.session?.permissions?.can_edit !== false && detail.value?.session?.access_mode !== 'explorer_only')
 const generatedFileSources = new Set(['render', 'mesh_optimizer', 'georeferencer', 'fast_renderer'])
@@ -505,27 +526,41 @@ async function downloadGeneratedFile(file) {
 }
 async function loadLod(retry = false, refreshDetail = true) {
   if (lodBusy.value) return
-  const url = `/sessions/${Number(route.params.sessionId)}/records/${Number(route.params.recordId)}/lod`
+  const sessionId = Number(route.params.sessionId)
+  const recordId = Number(route.params.recordId)
+  const url = `${depositEndpoint.value}/lod`
+  const generation = editionGeneration
   lodBusy.value = true
   lodError.value = ''
   try {
-    const response = retry ? await api.post(url, {}, { timeout: 300000 }) : await api.get(url, { suppressGlobalError: true })
+    const options = { params: lodParams(), suppressGlobalError: true }
+    const response = retry ? await api.post(url, {}, { ...options, timeout: 300000 }) : await api.get(url, options)
+    if (generation !== editionGeneration) return
+    if (Array.isArray(response.data?.entity_keys)) lodEntityKeys.value = response.data.entity_keys
+    lodEntityKey.value = response.data?.selected_entity_key || lodEntityKey.value || lodEntityKeys.value[0] || ''
     lodReport.value = response.data
     if (refreshDetail) {
       try {
-        const refreshed = await submissionService.getSessionRecordDetail(Number(route.params.sessionId), Number(route.params.recordId))
-        detail.value = refreshed.data
+        const refreshed = await submissionService.getSessionRecordDetail(sessionId, recordId)
+        if (generation === editionGeneration) detail.value = refreshed.data
       } catch {
-        lodError.value = 'The metadata report is available, but record details could not be refreshed. Refresh the report to reconnect.'
+        if (generation === editionGeneration) lodError.value = 'The metadata report is available, but record details could not be refreshed. Refresh the report to reconnect.'
       }
     }
   } catch (err) {
-    lodError.value = err?.error?.message || err?.message || 'Metadata report is unavailable. Refresh to reconnect.'
-  } finally { lodBusy.value = false }
+    if (generation === editionGeneration) lodError.value = err?.error?.message || err?.message || 'Metadata report is unavailable. Refresh to reconnect.'
+  } finally {
+    if (generation === editionGeneration) lodBusy.value = false
+  }
+}
+function selectLodEntity(entityKey) {
+  lodEntityKey.value = entityKey
+  lodReport.value = null
+  loadLod(false, false)
 }
 function getLodExport(standard, responseType) {
-  return api.get(`/sessions/${Number(route.params.sessionId)}/records/${Number(route.params.recordId)}/lod`, {
-    params: { format: standard }, responseType, suppressGlobalError: true
+  return api.get(`${depositEndpoint.value}/lod`, {
+    params: { format: standard, ...lodParams() }, responseType, suppressGlobalError: true
   })
 }
 async function toggleIiifPreview() {
@@ -573,6 +608,31 @@ function downloadLodReport() {
 const showError = computed(() => !!error.value)
 
 const record = computed(() => detail.value?.record || null)
+const recordFilesPage = ref(1)
+const recordFilesPageSize = 25
+const recordFilesPages = computed(() => Math.ceil((record.value?.files?.length || 0) / recordFilesPageSize))
+const visibleRecordFiles = computed(() => (record.value?.files || []).slice((recordFilesPage.value - 1) * recordFilesPageSize, recordFilesPage.value * recordFilesPageSize))
+watch(recordFilesPages, (pages) => { recordFilesPage.value = Math.min(recordFilesPage.value, Math.max(pages, 1)) })
+const depositEndpoint = computed(() => `/sessions/${Number(route.params.sessionId)}/records/${Number(route.params.recordId)}`)
+const depositManifestKey = computed(() => `${depositEndpoint.value}:${record.value?.record_status || ''}:${record.value?.zenodo_record_id || ''}`)
+const publicDepositEnvironment = computed(() => typeof record.value?.is_sandbox === 'boolean' ? record.value.is_sandbox ? 'sandbox' : 'zenodo' : '')
+const publicDepositRoute = computed(() => record.value?.record_status === 'published' && publicDepositEnvironment.value && /^\d+$/.test(String(record.value.zenodo_record_id || ''))
+  ? `/p/records/${publicDepositEnvironment.value}/${record.value.zenodo_record_id}`
+  : '')
+
+async function loadDepositManifest(params, signal) {
+  const currentRecord = record.value
+  const local = await api.get(`${depositEndpoint.value}/manifest`, { params, signal, suppressGlobalError: true })
+  if (!signal.aborted && publicDepositRoute.value && ['not_present', 'unavailable'].includes(local.data?.status)) {
+    return publicRecordService.getManifest(publicDepositEnvironment.value, currentRecord.zenodo_record_id, params, signal)
+  }
+  return local
+}
+
+function downloadDepositAsset(asset, signal) {
+  return downloadManifestAsset(depositEndpoint.value, asset, signal)
+}
+
 const modelPreview = computed(() => record.value?.model_preview || {})
 const health = computed(() => detail.value?.health || {})
 const lineageSummary = computed(() => detail.value?.lineage?.summary || {})
@@ -684,7 +744,9 @@ const downloadJson = () => {
 const loadDetail = async () => {
   const sessionId = Number(route.params.sessionId)
   const recordId = Number(route.params.recordId)
+  const generation = editionGeneration
   const detailResponse = await submissionService.getSessionRecordDetail(sessionId, recordId)
+  if (generation !== editionGeneration) return
   detail.value = detailResponse.data
   await loadLod(false, false)
 }
@@ -710,16 +772,29 @@ const createVersion = async () => {
   }
 }
 
-onMounted(async () => {
+watch(depositEndpoint, async () => {
+  const generation = ++editionGeneration
+  detail.value = null
+  error.value = ''
+  loading.value = true
+  recordFilesPage.value = 1
+  lodBusy.value = false
+  lodReport.value = null
+  lodError.value = ''
+  lodEntityKey.value = ''
+  lodEntityKeys.value = []
   try {
     await loadDetail()
   } catch (err) {
-    console.error('Failed to load record detail:', err)
-    error.value = err.error?.message || err.error || err.message || 'Failed to load record detail.'
+    if (generation === editionGeneration) {
+      console.error('Failed to load record detail:', err)
+      error.value = err.error?.message || err.error || err.message || 'Failed to load record detail.'
+    }
   } finally {
-    loading.value = false
+    if (generation === editionGeneration) loading.value = false
   }
-})
+}, { immediate: true })
+onBeforeUnmount(() => { editionGeneration++ })
 
 watch(
   () => modelPreview.value?.url,

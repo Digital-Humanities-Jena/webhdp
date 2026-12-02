@@ -263,3 +263,51 @@ test('accepts a regular user’s GLB and sends its description to the Sandbox qu
   await page.getByRole('button', { name: 'Prepare Sandbox draft' }).click()
   await expect(page.getByRole('link', { name: 'Open private draft in Zenodo Sandbox' })).toHaveAttribute('href', completedJob.draft.url)
 })
+
+test('requests one grouped edition and reviews each model with one shared receipt', async ({ page }) => {
+  await setup(page)
+  await seedAuthToken(page)
+  await mockCurrentUser(page)
+  const names = ['Glazed Bowl', 'Painted Floor Tile', 'Bronze Seal']
+  const rows = names.map((title, i) => ({ ...dataset.records[0], filename: `model-${i}.obj`, title }))
+  const batch = { ...dataset, id: 'three-model-batch', format: 'batch', title: 'Three-model batch', records: rows }
+  const descriptor = { name: 'ro-crate-metadata.json', path: 'grouped/files/ro-crate-metadata.json', format: 'Heritage Deposit Manifest' }
+  const finished = {
+    ...completedJob, title: 'Teaching models', model_count: 3, deposit_count: 1, deposit_layout: 'grouped',
+    draft: { ...completedJob.draft, title: 'Teaching models', files: 22 },
+    hdm: { status: 'verified', descriptor: { sha256: 'bc'.repeat(32) } }, files: [descriptor],
+    records: rows.map((row, i) => ({ model: row.filename, metadata: { ...row, source: 'msf' },
+      files: [{ name: `model-${i}.glb`, path: `grouped/files/model-${i}.glb`, format: 'Model' }] })),
+  }
+  await page.route(apiV1('/model-publication/samples'), route => fulfillJson(route, { data: { datasets: [dataset, batch] } }))
+  let submitted = false
+  await page.route(apiV1('/model-publication/jobs'), async route => {
+    if (route.request().method() === 'GET') return fulfillJson(route, { data: { jobs: submitted ? [finished] : [] } })
+    const body = route.request().postData()
+    expect(body).toMatch(/name="deposit_layout"\r\n\r\ngrouped/)
+    expect(body).toMatch(/name="group_title"\r\n\r\nTeaching models/)
+    submitted = true
+    return fulfillJson(route, { data: { job: finished } }, 202)
+  })
+  await page.route(apiV1('/model-publication/jobs/sample-request/files/grouped/files/ro-crate-metadata.json'),
+    route => route.fulfill({ contentType: 'application/json', body: '{}' }))
+  await page.goto('/model-publication?sample=three-model-batch')
+  await expect(page.getByRole('radio', { name: 'One draft per model' })).toBeChecked()
+  await page.getByRole('radio', { name: 'One draft for all three models' }).check()
+  const submit = page.getByRole('button', { name: 'Prepare grouped Sandbox draft' })
+  await expect(submit).toBeDisabled()
+  await page.getByLabel('Grouped deposit title').fill('Teaching models')
+  await submit.click()
+  await expect(page.getByRole('heading', { name: 'Shared Zenodo Sandbox draft' })).toBeVisible()
+  await expect(page.getByText('Draft 482 · 22 files uploaded')).toBeVisible()
+  const files = page.getByRole('region', { name: 'Files for the selected model' })
+  await expect(files).toContainText('model-0.glb')
+  await page.getByRole('combobox', { name: 'Model in this batch' }).selectOption('2')
+  await expect(files).toContainText('model-2.glb')
+  await expect(files).not.toContainText('model-0.glb')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download shared deposit manifest' }).click()
+  expect((await download).suggestedFilename()).toBe(descriptor.name)
+  await page.goto('/model-publication')
+  await expect(page.getByText('Shared manifest SHA-256', { exact: false })).toBeVisible()
+})

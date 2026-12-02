@@ -12,7 +12,7 @@ A generated route inventory is available at `openapi.json`. Regenerate it with `
 Boundary notes:
 - This document covers the WebHDP API only.
 - It does not document the legacy HDP Server internal API surface.
-- Session-local `.hdpc` query routes reflect the canonical `webhdp-local-2` schema described in `../architecture/hdpc_schema.md`.
+- Session-local `.hdpc` query routes reflect the canonical `webhdp-local-3` schema described in `../architecture/hdpc_schema.md`.
 - `/api/v2` currently hosts the native pipeline execution and run-status surface.
 
 Workflow contract notes:
@@ -402,6 +402,13 @@ Cloud download list response:
 |---|---|---|---|---|
 | GET | `/<session_id>/records` | Yes | Session view | Session record explorer with provenance summary |
 | GET | `/<session_id>/records/<local_record_id>` | Yes | Session view | Detailed single-record payload |
+| GET | `/<session_id>/deposit-layout` | Yes | Session view | Read the default per-entity or grouped deposit plan |
+| PUT | `/<session_id>/deposit-layout` | Yes | Session edit | Store the layout, group titles and optional complete entity partitions |
+| GET | `/<session_id>/records/<local_record_id>/entities` | Yes | Session view | Search and page through edition-specific entities and file keys with `q` and `page` |
+| GET | `/<session_id>/records/<local_record_id>/manifest` | Yes | Session view | Discover verified staged representations, attachments and archive fallback paths |
+| GET | `/<session_id>/records/<local_record_id>/manifest/download` | Yes | Session view | Stream one verified top-level file selected by its `asset` identifier |
+| POST | `/<session_id>/records/<local_record_id>/manifest/download-grant` | Yes | Session view | Obtain a 90-second browser download grant for `asset` using `transport` of `cookie` or `form` |
+| GET, POST | `/<session_id>/records/<local_record_id>/manifest/stream` | Scoped grant | Session view | Stream the verified attachment with range support. GET uses the scoped HttpOnly cookie. POST accepts the signed grant and asset as form fields from the initiating origin |
 | GET | `/<session_id>/records/<local_record_id>/files` | Yes | Session view | Files attached to a local record |
 | GET | `/<session_id>/records/<local_record_id>/traceability` | Yes | Session view | Record, source file, links, snapshots, and summary |
 | GET | `/<session_id>/records/<local_record_id>/lineage` | Yes | Session view | Traceability plus source hierarchy and version lineage |

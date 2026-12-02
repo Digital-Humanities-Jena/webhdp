@@ -71,12 +71,17 @@ def publish_sample(job_id):
         raise SystemExit("Choose a completed demonstration job.")
     parameters = json.loads(job["input_json"])
     if (parameters["metadata_source"] != "archive" or parameters.get("model_count", 1) != 1
-            or parameters["sample_id"] not in {entry["id"] for entry in sample_catalog()}):
+            or parameters.get("deposit_layout", "per_entity") != "per_entity"
+            or parameters.get("sample_id") not in {entry["id"] for entry in sample_catalog() if entry["format"] != "batch"}):
         raise SystemExit("Publication is limited to a sample with its original, reviewed metadata.")
     result = json.loads(job["result_json"])
     identity = result["draft"]["id"]
     client = SandboxClient(sandbox_token(job["user_id"], True))
-    client.draft(identity)
+    from services.model_deposit_manifest import verify_model_draft
+    descriptor_hash = result.get("hdm", {}).get("descriptor", {}).get("sha256")
+    if not descriptor_hash:
+        raise SystemExit("The sample needs a verified Heritage Deposit Manifest.")
+    verify_model_draft(base / job_id / "results", result["files"], client.draft(identity), descriptor_hash)
     receipt = base / job_id / "publication-attempt"
     # If the HTTP outcome is uncertain, check the record before taking further action.
     try:

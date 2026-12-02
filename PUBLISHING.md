@@ -3,7 +3,7 @@
 [WebHDP on GitHub](https://github.com/Digital-Humanities-Jena/webhdp) is the
 canonical public repository. Publishing a commit and tag does not deploy
 WebHDP. Use the [deployment guide](docs/docker_deployment_guide.md) and the
-[Alpha-5 upgrade checklist](docs/guides/upgrade_alpha5.md) for that separate
+[Alpha-6 upgrade checklist](docs/guides/upgrade_alpha6.md) for that separate
 operation.
 
 ## Review the release tree
@@ -24,21 +24,21 @@ operation.
    the API references after route or schema changes. Update the
    [documentation index](docs/README.md) for changed operator/user workflows.
 
-### Review the Alpha-5 candidate
+### Review the Alpha-6 candidate
 
-- Start from the intended tracked release tree. Include the advisory migration,
-  session API and worker, mapping profiles, CPU allocation and recovery code,
-  gateway runtime installer, frontend and operator guides. Keep site overlays,
-  runtime installations, evidence from real jobs and accounts, and rollback
-  inventories in private operator storage.
-- Check all changes since the last published release, including changes to the
-  EDM validator and IIIF generation already on the main branch. Review commit
-  messages, introduced objects and media as well as the final working tree.
-- Run the release checks against the exact candidate with locked dependencies
-  and isolated configuration. Verify both the default feature-off path and
-  the optional worker configuration. Exercise storage, migration, restoration,
-  an authenticated rules-only run, and CPU lease recovery on the target
-  installation during its separate rollout.
+- Verify that existing Alpha-5 session databases open with their saved records,
+  and that the default layout still creates one deposit per entity. Rehearse
+  the grouped layout against a restored copy and inspect the record-level
+  files, entity identifiers, version handling and saved settings after reload.
+- Exercise local preparation, manifest package validation and exact draft
+  inventory reconciliation with the test fixtures. Check archive paths,
+  dependency access and the ordinary record view for legacy records. If
+  running the optional Sandbox rehearsal, use approved synthetic files and
+  leave the deposit unpublished.
+- Check authenticated access to local draft files and anonymous access to
+  the exact published edition independently. Rehearse the disabled Advisory
+  Intelligence configuration and the optional gateway worker against the
+  supported deployment profiles.
 - Record the verified commit and image digests privately for the operator.
   Add the release date to `CITATION.cff` when the version is published.
 
@@ -65,14 +65,28 @@ findings before making compatibility changes or publishing an affected build.
 
 ## Prepare the offline kit
 
-From the reviewed Git checkout, use Python 3.11 or newer, Git, gzip and a Docker engine with Buildx, Linux/amd64 build support and platform-specific image saves (Docker API 1.48 or newer). Choose a new output directory. The packager reads the committed tree with `git archive`, labels the images with its revision and checks their layers before writing the inventory.
+From the reviewed Git checkout, use Python 3.11 or newer, Git, gzip and a Docker
+engine with Buildx, Linux/amd64 build support and platform-specific image saves
+(Docker API 1.48 or newer). Choose a new output directory. The packager reads the
+version and source from the specified commit, labels the images with its
+revision and checks the compressed and uncompressed layer digests.
 
 ```sh
 python3 scripts/package_offline_release.py --revision HEAD --output ../webhdp-offline-kit
 (cd ../webhdp-offline-kit && shasum -a 256 -c SHA256SUMS)
 ```
 
-On Linux, `sha256sum -c SHA256SUMS` performs the same check. Transfer the source, image archive, inventory and manifest together. Verify the manifest against a digest received through a trusted channel. The kit includes the web backend, frontend, optional HPC-Link gateway and Redis. Model weights require a separate installation. The audited archive fixes the exact image bytes. Rebuilding the source may yield different images as OS package repositories change. [Local installation](docs/guides/docker_quickstart.md)
+Add `--source-only` to prepare a source archive and checksum without Docker.
+Use `sha256sum -c SHA256SUMS` to verify the manifest on Linux. Compare its digest
+with the value received through a trusted channel.
+
+The full kit includes the web backend, frontend, optional HPC-Link gateway and
+Redis. The Heritage Deposit Manifest reference implementation is already in the
+backend image. Metadata preparation and local file review can run offline.
+Zenodo publishing and anonymous Zenodo discovery require network access.
+Optional model weights, renderer images and cluster runtimes have their own
+installation requirements. Rebuilding source may yield different images as
+operating-system package repositories change. [Local installation](docs/guides/docker_quickstart.md)
 
 ## Publish the verified commit
 

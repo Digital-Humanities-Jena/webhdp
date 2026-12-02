@@ -380,6 +380,8 @@ class IiifService:
         record_url = zenodo_context["zenodo_url"].rstrip("/")
 
         def authored_id(resource, legacy_suffix):
+            if metadata.get("iiif_grouped_entity"):
+                return None
             value = resource.get("id")
             return None if not native_template and value == f"{record_url}/{legacy_suffix}" else value
 

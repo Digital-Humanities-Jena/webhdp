@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from services import hdm_deposit
 from services.pipeline_execution_lock import serialize_project_mutation
 
 import json
@@ -135,7 +136,7 @@ def _sync_uploaded_files(cursor: sqlite3.Cursor, record_id: int, payload: dict[s
         return
     linked_rows = cursor.execute(
         """
-        SELECT rfm.file_id, sf.filename
+        SELECT rfm.file_id, COALESCE(NULLIF(rfm.deposit_key,''),sf.filename) AS filename
         FROM record_files_map rfm
         JOIN source_files sf ON sf.file_id = rfm.file_id
         WHERE rfm.record_id = ? AND rfm.upload_status = 'uploaded'
@@ -143,14 +144,14 @@ def _sync_uploaded_files(cursor: sqlite3.Cursor, record_id: int, payload: dict[s
         (record_id,),
     ).fetchall()
     filename_to_file_id = {
-        str(row[1]).strip().lower(): int(row[0])
+        str(row[1]): int(row[0])
         for row in linked_rows
         if str(row[1] or "").strip()
     }
     for item in files:
         if not isinstance(item, dict):
             continue
-        filename = str(item.get("filename") or item.get("key") or "").strip().lower()
+        filename = str(item.get("filename") or item.get("key") or "")
         if not filename:
             continue
         file_id = filename_to_file_id.get(filename)
@@ -172,7 +173,7 @@ def _sync_uploaded_files(cursor: sqlite3.Cursor, record_id: int, payload: dict[s
                 str(item.get("id") or "") or None,
                 str(item.get("key") or item.get("filename") or "") or None,
                 str(item.get("checksum") or "") or None,
-                item.get("filesize") if item.get("filesize") is not None else None,
+                item.get("filesize", item.get("size")),
                 json.dumps(item.get("links")) if isinstance(item.get("links"), dict) else None,
                 _utc_now_iso(),
                 record_id,
@@ -484,13 +485,19 @@ def _register_file_set_for_version(
     normalized_paths: list[str] = []
     seen: set[str] = set()
     seen_upload_names: dict[str, str] = {}
+    previous_keys = {
+        str(Path(row[0]).resolve()): row[1] for row in cursor.execute("""
+        SELECT s.absolute_path,rfm.deposit_key FROM record_files_map rfm JOIN source_files s USING(file_id)
+        WHERE (rfm.record_id=? OR rfm.record_id=(SELECT previous_record_id FROM zenodo_records WHERE record_id=?))
+          AND rfm.deposit_key IS NOT NULL AND s.absolute_path IS NOT NULL ORDER BY rfm.record_id""",
+        (new_local_record_id, new_local_record_id))}
     for raw_path in absolute_file_paths or []:
         if not isinstance(raw_path, str) or not raw_path.strip():
             continue
         resolved = str(Path(raw_path).resolve())
         if resolved in seen or not Path(resolved).is_file():
             continue
-        upload_name = Path(resolved).name.strip().lower()
+        upload_name = previous_keys.get(resolved, Path(resolved).name).casefold()
         existing_path = seen_upload_names.get(upload_name)
         if upload_name and existing_path and existing_path != resolved:
             raise RuntimeError(f"Duplicate Zenodo upload filename detected: {Path(resolved).name}")
@@ -502,7 +509,7 @@ def _register_file_set_for_version(
     if source_path not in seen:
         if not Path(source_path).is_file():
             raise FileNotFoundError(f"Source file not found: {source_path}")
-        upload_name = Path(source_path).name.strip().lower()
+        upload_name = previous_keys.get(source_path, Path(source_path).name).casefold()
         existing_path = seen_upload_names.get(upload_name)
         if upload_name and existing_path and existing_path != source_path:
             raise RuntimeError(f"Duplicate Zenodo upload filename detected: {Path(source_path).name}")
@@ -615,7 +622,7 @@ def _register_file_set_for_version(
         file_purpose = "main" if str(file_path) == source_path else "derived"
         desired_file_ids.append(file_id)
         existing_mapping = existing_by_file_id.get(file_id) or {}
-        remote_filename_key = file_path.name.strip().lower()
+        remote_filename_key = previous_keys.get(str(file_path), file_path.name).casefold()
         remote_file = remote_files_by_name.get(remote_filename_key)
         preserve_uploaded_file = bool(
             existing_mapping
@@ -745,21 +752,30 @@ def prepare_new_version_draft(
                 or ((draft_payload.get("links") or {}).get("latest_draft"))
                 or ""
             ).strip()
-            refreshed_payload = (
-                _refresh_deposition_payload(
-                    cursor,
-                    new_local_record_id,
-                    refresh_url=refresh_url,
-                    token=token,
-                    record_status="draft",
-                    snapshot_stage="existing_version_draft_refreshed",
-                    http=http,
+            if hdm_deposit.managed(cursor, new_local_record_id):
+                try:
+                    draft_payload, _ = hdm_deposit.draft_inventory(http, _base_url(is_sandbox), str(draft_payload["id"]), token)
+                except (KeyError, ValueError, OSError) as exc:
+                    return {"success": False, "error": f"Cannot resume this version draft: {exc}"}
+                if str(draft_payload.get("conceptrecid")) != str(concept_rec_id):
+                    return {"success": False, "error": "The resumed version belongs to a different Zenodo concept."}
+                _store_record_payload(cursor, new_local_record_id, payload=draft_payload, record_status="draft")
+            else:
+                refreshed_payload = (
+                    _refresh_deposition_payload(
+                        cursor,
+                        new_local_record_id,
+                        refresh_url=refresh_url,
+                        token=token,
+                        record_status="draft",
+                        snapshot_stage="existing_version_draft_refreshed",
+                        http=http,
+                    )
+                    if refresh_url
+                    else None
                 )
-                if refresh_url
-                else None
-            )
-            if refreshed_payload:
-                draft_payload = refreshed_payload
+                if refreshed_payload:
+                    draft_payload = refreshed_payload
         else:
             latest_published = cursor.execute(
                 """
@@ -793,10 +809,19 @@ def prepare_new_version_draft(
                 return {"success": False, "error": f"No published record found for concept ID {concept_rec_id}."}
 
             new_version_url = str(((reference_payload.get("links") or {}).get("newversion")) or "").strip()
-            if not new_version_url:
+            if not new_version_url and not hdm_deposit.enabled_for_new(cursor, previous_record_id):
                 return {"success": False, "error": f"Could not find 'newversion' link for concept ID {concept_rec_id}."}
 
-            response = http.post(new_version_url, params={"access_token": token}, json={}, timeout=60)
+            version_intent = None
+            if hdm_deposit.enabled_for_new(cursor, previous_record_id):
+                try:
+                    response, version_intent = hdm_deposit.new_version_response(
+                        conn, cursor, project_id, concept_rec_id, reference_payload,
+                        _base_url(is_sandbox), token, http)
+                except (ValueError, KeyError, OSError) as exc:
+                    return {"success": False, "error": f"Zenodo version recovery: {exc}"}
+            else:
+                response = http.post(new_version_url, params={"access_token": token}, json={}, timeout=60)
             new_version_payload = _response_payload(response)
             if response.status_code not in {200, 201, 202}:
                 return {
@@ -810,7 +835,11 @@ def prepare_new_version_draft(
 
             latest_draft_url = str(((new_version_payload.get("links") or {}).get("latest_draft")) or "").strip()
             if latest_draft_url:
-                draft_response = http.get(latest_draft_url, params={"access_token": token}, timeout=60)
+                if version_intent:
+                    latest_draft_url = hdm_deposit.edition_endpoint(latest_draft_url, _base_url(is_sandbox))
+                    draft_response = http.get(latest_draft_url, headers={"Authorization": "Bearer " + token}, allow_redirects=False, timeout=60)
+                else:
+                    draft_response = http.get(latest_draft_url, params={"access_token": token}, timeout=60)
                 draft_payload = _response_payload(draft_response)
                 if draft_response.status_code not in {200, 201}:
                     return {
@@ -824,6 +853,9 @@ def prepare_new_version_draft(
             else:
                 draft_payload = new_version_payload
 
+            if version_intent and (str(draft_payload.get("id")) == str(reference_payload.get("id")) or
+                    str(draft_payload.get("conceptrecid")) != str(concept_rec_id) or draft_payload.get("submitted") is not False):
+                return {"success": False, "error": "Zenodo returned an unexpected new-version identity; retry reconciliation."}
             update_url = str(
                 ((draft_payload.get("links") or {}).get("self"))
                 or ((draft_payload.get("links") or {}).get("latest_draft"))
@@ -834,12 +866,12 @@ def prepare_new_version_draft(
 
             metadata = dict(draft_payload.get("metadata") or {})
             metadata["version"] = _increment_version(str((reference_payload.get("metadata") or {}).get("version") or "0.0.0"))
-            update_response = http.put(
-                update_url,
-                params={"access_token": token},
-                json={"metadata": metadata},
-                timeout=60,
-            )
+            if version_intent:
+                update_url = hdm_deposit.edition_endpoint(update_url, _base_url(is_sandbox), expected_id=draft_payload["id"])
+                update_response = http.put(update_url, headers={"Authorization": "Bearer " + token},
+                                           allow_redirects=False, json={"metadata": metadata}, timeout=60)
+            else:
+                update_response = http.put(update_url, params={"access_token": token}, json={"metadata": metadata}, timeout=60)
             draft_payload = _response_payload(update_response)
             if update_response.status_code not in {200, 201}:
                 return {
@@ -902,6 +934,9 @@ def prepare_new_version_draft(
                 tuple(insert_values),
             )
             new_local_record_id = int(cursor.lastrowid)
+            hdm_deposit.enable_new(cursor, new_local_record_id)
+            if version_intent:
+                cursor.execute("DELETE FROM project_configuration WHERE project_id=? AND config_key=?", (project_id, version_intent))
             _upsert_links(cursor, new_local_record_id, draft_payload.get("links", {}))
             _store_snapshot(
                 cursor,
@@ -919,6 +954,10 @@ def prepare_new_version_draft(
             absolute_file_paths,
             remote_files=draft_payload.get("files") if isinstance(draft_payload, dict) else None,
         )
+        parent = cursor.execute("SELECT previous_record_id FROM zenodo_records WHERE record_id=?", (new_local_record_id,)).fetchone()
+        if parent and parent[0]:
+            from services.deposit_layout_service import inherit_members
+            inherit_members(cursor, parent[0], new_local_record_id)
         conn.commit()
 
         refreshed = cursor.execute(
@@ -996,7 +1035,7 @@ def create_api_draft(
                 for item in payload.get("files", [])
             }
             for mapped in cursor.execute(
-                """SELECT rfm.file_id, sf.filename FROM record_files_map rfm
+                """SELECT rfm.file_id, COALESCE(NULLIF(rfm.deposit_key,''),sf.filename) AS filename FROM record_files_map rfm
                    JOIN source_files sf ON sf.file_id = rfm.file_id
                    WHERE rfm.record_id = ? AND rfm.upload_status = 'uploaded'""",
                 (int(local_record_id),),
@@ -1018,6 +1057,7 @@ def create_api_draft(
                 conn.commit()
                 return reconcile_remote_operation(hdpc_path, int(local_record_id), access_token=access_token, http=http)
             return uncertain_result(conn, pending)
+        hdm_deposit.enable_new(cursor, int(local_record_id))
         request_payload = _metadata_payload_for_draft(stored_payload)
         _store_snapshot(cursor, int(local_record_id), "prepared_before_draft", stored_payload)
         operation = begin_operation(conn, int(local_record_id), 'create_draft', request_payload)
@@ -1229,16 +1269,29 @@ def publish_record(
         readiness = record_lod_readiness(hdpc_path, local_record_id)
         if not readiness['ready']:
             return {'success': False, 'error': 'Metadata validation is incomplete. Retry metadata generation before publishing.', 'readiness': readiness}
-        if readiness['pending_upload_count']:
+        hdm_receipt = None
+        if hdm_deposit.managed(cursor, int(local_record_id)):
+            try:
+                hdm_receipt, _ = hdm_deposit.sync_record(hdpc_path, conn, cursor, int(local_record_id),
+                    payload, is_sandbox, token, http, upload=False)
+            except (OSError, ValueError, KeyError, requests.RequestException) as exc:
+                return {"success": False, "error": f"HDM publication check: {exc}"}
+        elif readiness['pending_upload_count']:
             return {'success': False, 'error': 'Files still need syncing. Upload pending files before publishing.', 'readiness': readiness}
         publish_url = ((payload.get("links") or {}).get("publish") if isinstance(payload, dict) else None) or ""
         deposition_id = str(row['zenodo_record_id'] or payload.get("id") or "").strip()
+        if hdm_receipt and hdm_receipt["record_id"] != deposition_id:
+            return {"success": False, "error": "HDM receipt belongs to a different edition."}
         if not publish_url:
             return {"success": False, "error": "Publish link missing in stored Zenodo draft"}
 
         operation = begin_operation(conn, int(local_record_id), 'publish', {}, remote_id=deposition_id)
         try:
-            response = http.post(publish_url, params={"access_token": token}, timeout=120)
+            if hdm_receipt:
+                url = f"{_base_url(is_sandbox)}/api/deposit/depositions/{deposition_id}/actions/publish"
+                response = http.post(url, headers={"Authorization": "Bearer " + token}, allow_redirects=False, timeout=120)
+            else:
+                response = http.post(publish_url, params={"access_token": token}, timeout=120)
             response_payload = _response_payload(response)
         except Exception as exc:
             result = _reconcile_publication(conn, cursor, int(local_record_id), operation, is_sandbox, token, http)
@@ -1257,13 +1310,16 @@ def publish_record(
                 not (response_payload.get('submitted') is True or response_payload.get('state') == 'done')):
             return _reconcile_publication(conn, cursor, int(local_record_id), operation, is_sandbox, token, http)
         record_response(conn, operation, response_payload)
-        return _save_operation_record(conn, cursor, int(local_record_id), response_payload, operation, published=True)
+        result = _save_operation_record(conn, cursor, int(local_record_id), response_payload, operation, published=True)
+        if hdm_receipt:
+            result["hdm"] = hdm_receipt
+        return result
     finally:
         conn.close()
 
 
 def _remove_disabled_exports(conn, cursor, record_id, refresh_url, token, http):
-    rows = cursor.execute("""SELECT rfm.file_id, sf.filename FROM record_files_map rfm
+    rows = cursor.execute("""SELECT rfm.file_id, COALESCE(NULLIF(rfm.deposit_key,''),sf.filename) AS filename FROM record_files_map rfm
         JOIN source_files sf ON sf.file_id = rfm.file_id
         WHERE record_id = ? AND upload_status = 'removal_pending'""", (record_id,)).fetchall()
     if not rows:
@@ -1332,6 +1388,19 @@ def upload_files_for_deposition(
         if not bucket_url:
             return {"success": False, "error": "Bucket URL not found in stored Zenodo draft"}
 
+        if hdm_deposit.managed(cursor, int(local_record_id)):
+            try:
+                receipt, transferred = hdm_deposit.sync_record(hdpc_path, conn, cursor, int(local_record_id),
+                    payload, is_sandbox, token, http, upload=True, prune_inherited=prune_inherited_files)
+            except (OSError, ValueError, KeyError, requests.RequestException) as exc:
+                return {"success": False, "error": f"HDM file synchronization: {exc}", "failed_upload_count": 1,
+                        "uploaded_file_count": 0}
+            result = {"success": True, "hdm": receipt, "uploaded_file_count": transferred,
+                      "failed_upload_count": 0, "deleted_inherited_files": receipt["removed"], "log": []}
+            if publish:
+                publication = publish_record(hdpc_path, int(local_record_id), access_token=access_token, http=http)
+                result.update(publication=publication, published=bool(publication.get("success")), success=bool(publication.get("success")))
+            return result
         removed_disabled = _remove_disabled_exports(conn, cursor, int(local_record_id), refresh_url, token, http)
         refresh_remote_state = refresh_remote_state or bool(removed_disabled)
         deleted_inherited_files: list[str] = []

@@ -49,17 +49,23 @@
         Model in this batch
         <select v-model="recordIndex" class="mt-1 block w-full rounded-md border border-slate-300 bg-white px-3 py-2">
           <option v-for="(record, index) in props.job.records" :key="record.model" :value="index">
-            {{ record.metadata?.title || record.model }}{{ record.draft ? ' (draft ready)' : '' }}
+            {{ record.metadata?.title || record.model }}{{ !grouped && record.draft ? ' (draft ready)' : '' }}
           </option>
         </select>
       </label>
     </section>
 
     <section v-if="!practice && job.draft" aria-labelledby="draft-heading" class="rounded-xl border border-teal-200 bg-teal-50 p-4 text-teal-950 sm:p-6">
-      <h3 id="draft-heading" class="text-lg font-semibold">Zenodo Sandbox draft</h3>
+      <h3 id="draft-heading" class="text-lg font-semibold">{{ grouped ? 'Shared Zenodo Sandbox draft' : 'Zenodo Sandbox draft' }}</h3>
       <p class="mt-1 text-sm">
         Draft {{ job.draft.id }} · {{ draftFileCount }} {{ draftFileCount === 1 ? 'file' : 'files' }} uploaded
       </p>
+      <p v-if="job.hdm?.status === 'verified'" class="mt-1 text-sm">Local Heritage Deposit Manifest and payload validated.</p>
+      <p v-if="grouped && job.hdm?.descriptor?.sha256" class="mt-1 break-all text-xs">
+        Shared manifest SHA-256 <code>{{ job.hdm.descriptor.sha256 }}</code>
+      </p>
+      <button v-if="grouped && sharedManifest" type="button" class="mt-2 block font-semibold underline"
+        :disabled="downloading.includes(sharedManifest.name)" @click="download(sharedManifest)">Download shared deposit manifest</button>
       <a v-if="demoAccount && previewUrl" :href="previewUrl" target="_blank" rel="noopener noreferrer"
         class="mt-2 inline-flex items-center gap-1 rounded-md bg-white px-3 py-2 text-sm font-semibold text-teal-900 hover:underline">
         Preview this draft in Zenodo Sandbox
@@ -81,7 +87,7 @@
     </section>
 
     <section v-if="job.metadata" aria-labelledby="mapped-metadata-heading" class="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
-      <h3 id="mapped-metadata-heading" class="text-lg font-semibold">{{ practice ? 'Metadata matched to your model' : 'Metadata used in this draft' }}</h3>
+      <h3 id="mapped-metadata-heading" class="text-lg font-semibold">{{ practice || grouped ? 'Metadata matched to your model' : 'Metadata used in this draft' }}</h3>
       <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <dt class="font-semibold text-slate-800">Source</dt>
@@ -127,7 +133,7 @@
     </section>
 
     <section v-if="job.files?.length" aria-labelledby="files-heading" class="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
-      <h3 id="files-heading" class="text-lg font-semibold">Prepared files</h3>
+      <h3 id="files-heading" class="text-lg font-semibold">{{ grouped ? 'Files for the selected model' : 'Prepared files' }}</h3>
       <p v-if="practice" class="mt-1 text-sm text-slate-700">Download the GLB to inspect the repaired model. Compare the spreadsheet with the mapped JSON to see how WebHDP used the source metadata.</p>
       <ul class="mt-2 divide-y divide-slate-100">
         <li v-for="file in job.files" :key="file.name" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
@@ -163,6 +169,8 @@ const props = defineProps({
 })
 defineEmits(['refresh'])
 
+const grouped = computed(() => props.job.deposit_layout === 'grouped')
+const sharedManifest = computed(() => props.job.files?.find(file => file.name === 'ro-crate-metadata.json'))
 const recordIndex = ref(0)
 const job = computed(() => {
   const record = props.job.records?.[recordIndex.value]
@@ -179,7 +187,7 @@ const currentStep = computed(() => props.job.status === 'completed'
 const statusText = computed(() => ({
   queued: 'In the queue',
   running: 'Processing model',
-  completed: props.practice ? 'Practice results ready' : props.job.model_count > 1 ? 'Drafts ready' : 'Draft ready',
+  completed: props.practice ? 'Practice results ready' : grouped.value ? 'Grouped draft ready' : props.job.model_count > 1 ? 'Drafts ready' : 'Draft ready',
   failed: 'This request needs attention',
 }[props.job.status] || 'Waiting for an update'))
 const stageText = {
@@ -200,6 +208,7 @@ const progressText = computed(() => {
   }
   if (props.job.status === 'completed') {
     if (props.practice) return 'Inspect the texture repairs, review the mapped metadata, and download your prepared files below.'
+    if (grouped.value) return 'All models share one Sandbox draft. Select a model to review its files and metadata.'
     return props.job.model_count > 1 ? 'Each model has its own Sandbox draft. Choose a model to review below.' : 'Your model and linked data files are ready to review and download.'
   }
   if (props.job.status === 'failed') return 'Review the details below and prepare another request when ready.'

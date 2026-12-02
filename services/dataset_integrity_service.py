@@ -1305,6 +1305,15 @@ def read_session_record_inventory(session_row: DBSession) -> dict[str, Any]:
             for row in joined_rows:
                 files_by_record[int(row["record_id"])].append(dict(row))
 
+        group_sources = defaultdict(list)
+        grouped_layouts = {}
+        if table_exists(cursor, "record_entities") and table_exists(cursor, "deposit_record_layout"):
+            for row in cursor.execute("""SELECT e.record_id, e.source_file_id, e.entity_key, e.source_path,
+                       e.title AS entity_title, d.group_key, d.title AS group_title FROM record_entities e
+                JOIN deposit_record_layout d USING(record_id) WHERE d.layout='grouped'"""):
+                rid = row["record_id"]
+                group_sources[rid].append({**(source_files_by_id.get(row["source_file_id"]) or {}), **dict(row)})
+                grouped_layouts[rid] = {"layout": "grouped", "group_key": row["group_key"], "title": row["group_title"]}
         records: list[dict[str, Any]] = []
         for row in cursor.execute("SELECT * FROM zenodo_records ORDER BY record_id ASC").fetchall():
             row_dict = dict(row)
@@ -1372,6 +1381,21 @@ def read_session_record_inventory(session_row: DBSession) -> dict[str, Any]:
                 "record_origin": record_origin,
                 "canonical_submit_flow": is_canonical_hdpc_record({"record_origin": record_origin}),
             }
+            if row_dict["record_id"] in group_sources:
+                members = group_sources[row_dict["record_id"]]
+                record["deposit_layout"] = {**grouped_layouts[row_dict["record_id"]], "entity_count": len(members)}
+                record["grouped_sources"] = [
+                    {
+                        "entity_key": f["entity_key"],
+                        "entity_title": f["entity_title"],
+                        "source_file_path": f.get("absolute_path") or f["source_path"],
+                        "source_file_name": f.get("filename") or os.path.basename(f["source_path"]),
+                        "source_sha256_hash": str(f.get("sha256_hash") or "").strip(),
+                        "source_size_bytes": f.get("size_bytes"),
+                        "normalized_source_file_path": normalize_source_path(f.get("absolute_path") or f["source_path"], dataset_key),
+                    }
+                    for f in members
+                ]
             records.append(record)
         inventory = classify_hdpc_record_inventory(records)
         inventory["source_state"] = "ok"
@@ -1400,13 +1424,24 @@ class RecordInventorySnapshot:
         self.records = collect_dataset_records(include_all_sessions=True)[0] if records is None else records
         self.by_dataset = {}
         self.by_session = {}
+        self.by_path = {}
         for record in self.records:
             key = (record.get('dataset_key_lower'), bool(record.get('is_sandbox')))
             self.by_dataset.setdefault(key, []).append(record)
             self.by_session.setdefault(int(record.get('session_id') or 0), {})[int(record.get('local_record_id') or 0)] = record
+            for path in _members_by_path(record):
+                self.by_path.setdefault((*key, path), []).append(record)
 
     def matching(self, candidate):
         return self.by_dataset.get((normalize_dataset_key_lower(candidate.dataset_key), bool(candidate.is_sandbox)), [])
+
+
+    def same_path(self, candidate):
+        return self.by_path.get((
+            normalize_dataset_key_lower(candidate.dataset_key),
+            bool(candidate.is_sandbox),
+            candidate.normalized_source_file_path.strip().lower(),
+        ), [])
 
 
 def collect_records_for_dataset(
@@ -1528,9 +1563,7 @@ def choose_authoritative_session_id(records: list[dict[str, Any]]) -> int | None
         )
         if record.get("record_status") == "published":
             summary["published_rows"] += 1
-            normalized_path = str(record.get("normalized_source_file_path") or "").strip().lower()
-            if normalized_path:
-                summary["published_paths"].add(normalized_path)
+            summary["published_paths"].update(_members_by_path(record))
         summary["last_ts"] = max(summary["last_ts"], parse_timestamp(record.get("created_at")))
     if not by_session:
         return None
@@ -1581,9 +1614,10 @@ def build_dataset_summary(
         "production": {"record_count": 0, "source_path_count": 0, "published_source_path_count": 0},
     }
     for record in records:
-        normalized_path = str(record.get("normalized_source_file_path") or "").strip().lower()
-        if normalized_path:
-            by_path[normalized_path].append(record)
+        paths = _members_by_path(record)
+        for path, member in paths.items():
+            by_path[path].append(member)
+        if paths:
             environment_key = "sandbox" if bool(record.get("is_sandbox")) else "production"
             environment_breakdown[environment_key]["record_count"] += 1
 
@@ -1629,9 +1663,10 @@ def build_dataset_summary(
         if not any(record.get("record_status") == "published" for record in records_for_path)
     )
     draft_kind_counter = Counter()
-    for records_for_path in by_path.values():
-        for record in records_for_path:
-            draft_kind = classify_draft_kind(record, records_for_path)
+    for record in records:
+        paths = _members_by_path(record)
+        if paths:
+            draft_kind = classify_draft_kind(record, by_path[next(iter(paths))])
             if draft_kind != "not_draft":
                 draft_kind_counter[draft_kind] += 1
 
@@ -1662,9 +1697,7 @@ def build_dataset_summary(
         summary["total_records"] += 1
         if record.get("record_status") == "published":
             summary["published_records"] += 1
-            normalized_path = str(record.get("normalized_source_file_path") or "").strip().lower()
-            if normalized_path:
-                summary["published_source_paths"].add(normalized_path)
+            summary["published_source_paths"].update(_members_by_path(record))
         elif record.get("record_status") == "draft":
             summary["draft_records"] += 1
         elif record.get("record_status") == "prepared":
@@ -1712,6 +1745,33 @@ def build_dataset_summary(
     }
 
 
+def _members_by_path(record):
+    """Use one row per physical source identity, even within a grouped edition."""
+    matches = {}
+    for member in record.get("grouped_sources") or [record]:
+        path = str(member.get("normalized_source_file_path") or "").strip().lower()
+        if path and path not in matches:
+            matches[path] = record if member is record else {**record, **member}
+    return matches
+
+
+def _matching_member(candidate, record):
+    members = record.get("grouped_sources") or []
+    if not members:
+        return record
+    source_path = candidate.normalized_source_file_path.lower()
+    best_name = None
+    for member in members:
+        if (member.get("normalized_source_file_path") or "").lower() == source_path:
+            return {**record, **member}
+        if best_name is None and candidate.source_file_name and normalize_filename(member.get("source_file_name")) == normalize_filename(candidate.source_file_name):
+            best_name = member
+    for member in members:
+        if candidate.sha256_hash and member.get("source_sha256_hash") == candidate.sha256_hash:
+            return {**record, **member}
+    return {**record, **best_name} if best_name else record
+
+
 def classify_candidate(
     candidate: CandidateFile,
     records: list[dict[str, Any]],
@@ -1731,6 +1791,7 @@ def classify_candidate(
         record_ref = (int(record.get("session_id") or 0), int(record.get("local_record_id") or 0))
         if exclude_record and record_ref == exclude_record:
             continue
+        record = _matching_member(candidate, record)
         record_path = str(record.get("normalized_source_file_path") or "").strip().lower()
         if record_path and record_path == candidate.normalized_source_file_path.lower():
             same_path_records.append(record)
@@ -1875,6 +1936,7 @@ def analyze_candidate_record_resolution(
         record_ref = (int(record.get("session_id") or 0), int(record.get("local_record_id") or 0))
         if exclude_record and record_ref == exclude_record:
             continue
+        record = _matching_member(candidate, record)
         record_path = str(record.get("normalized_source_file_path") or "").strip().lower()
         if record_path and record_path == candidate.normalized_source_file_path.lower():
             same_path_records.append(record)
@@ -2323,10 +2385,9 @@ def build_duplicate_check_payload(
 def build_duplicate_groups(dataset_key: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     grouped: dict[tuple[str, bool], list[dict[str, Any]]] = defaultdict(list)
     for record in records:
-        path_key = str(record.get("normalized_source_file_path") or "").strip().lower()
-        if not path_key:
-            continue
-        grouped[(path_key, bool(record.get("is_sandbox")))].append(record)
+        is_sandbox = bool(record.get("is_sandbox"))
+        for path_key, member in _members_by_path(record).items():
+            grouped[(path_key, is_sandbox)].append(member)
 
     groups: list[dict[str, Any]] = []
     for (path_key, is_sandbox), records_for_path in grouped.items():
@@ -2372,6 +2433,7 @@ def build_duplicate_groups(dataset_key: str, records: list[dict[str, Any]]) -> l
                         "local_record_id": record.get("local_record_id"),
                         "record_status": record.get("record_status"),
                         "record_title": record.get("record_title"),
+                        **({"entity_key": record["entity_key"]} if record.get("entity_key") else {}),
                         "zenodo_doi": record.get("zenodo_doi"),
                         "record_link": record.get("record_link"),
                         "concept_rec_id": record.get("concept_rec_id"),
@@ -2549,7 +2611,7 @@ def ensure_fresh_record_creation_allowed(
         concept_rec_id=str(concept_rec_id or "").strip(),
         session_id=session_row.id,
     )
-    all_records = inventory.matching(candidate) if inventory else collect_dataset_records(include_all_sessions=True)[0]
+    all_records = (inventory or RecordInventorySnapshot()).same_path(candidate)
     result = classify_candidate(candidate, all_records)
     if result["classification"] in {"blocker", "allowed_versioning"}:
         raise DatasetIntegrityConflictError(
@@ -2574,42 +2636,43 @@ def ensure_record_operation_allowed(
             details={"session_id": session_row.id, "local_record_id": local_record_id},
         )
     dataset_key = normalize_dataset_key(record.get("dataset_key"))
-    source_file_path = str(record.get("source_file_path") or "").strip()
-    if not dataset_key or not source_file_path:
-        if allow_allowed_versioning and record.get("concept_rec_id") and source_file_path:
-            return
-        # Sandbox/session-local uploads may not expose a stable dataset root.
-        # In that case we match fresh-record policy and skip duplicate scanning.
-        if bool(record.get("is_sandbox")) and source_file_path and not dataset_key:
-            return
-        raise DatasetIntegrityConflictError(
-            "Record has no dataset-aware source path for duplicate detection.",
-            details={"session_id": session_row.id, "local_record_id": local_record_id},
+    members = record.get("grouped_sources") or [record]
+    for member in members:
+        source_file_path = str(member.get("source_file_path") or "").strip()
+        if not dataset_key or not source_file_path:
+            permit_missing_root = bool(record.get("is_sandbox")) or (allow_allowed_versioning and record.get("concept_rec_id"))
+            if source_file_path and permit_missing_root:
+                continue
+            raise DatasetIntegrityConflictError(
+                "Record has no dataset-aware source path for duplicate detection.",
+                details={"session_id": session_row.id, "local_record_id": local_record_id, "entity_key": member.get("entity_key")},
+            )
+        candidate = CandidateFile(
+            source_file_path=source_file_path,
+            source_file_name=str(member.get("source_file_name") or os.path.basename(source_file_path)),
+            dataset_key=dataset_key,
+            normalized_source_file_path=str(member.get("normalized_source_file_path") or normalize_source_path(source_file_path, dataset_key)),
+            is_sandbox=bool(record.get("is_sandbox")),
+            concept_rec_id=str(record.get("concept_rec_id") or "").strip(),
+            sha256_hash=str(member.get("source_sha256_hash") or "").strip(),
+            session_id=session_row.id,
+            local_record_id=int(local_record_id),
         )
-    candidate = CandidateFile(
-        source_file_path=source_file_path,
-        source_file_name=str(record.get("source_file_name") or os.path.basename(source_file_path)),
-        dataset_key=dataset_key,
-        normalized_source_file_path=str(record.get("normalized_source_file_path") or ""),
-        is_sandbox=bool(record.get("is_sandbox")),
-        concept_rec_id=str(record.get("concept_rec_id") or "").strip(),
-        sha256_hash=str(record.get("source_sha256_hash") or "").strip(),
-        session_id=session_row.id,
-        local_record_id=int(local_record_id),
-    )
-    all_records = inventory.matching(candidate) if inventory else collect_dataset_records(include_all_sessions=True)[0]
-    result = classify_candidate(
-        candidate,
-        all_records,
-        exclude_record=(session_row.id, int(local_record_id)) if exclude_current_record else None,
-    )
-    if result["classification"] == "blocker":
-        raise DatasetIntegrityConflictError(
-            "Duplicate dataset source detected. The requested record operation is blocked.",
-            details=result,
+        inventory = inventory or RecordInventorySnapshot()
+        result = classify_candidate(
+            candidate,
+            inventory.same_path(candidate),
+            exclude_record=(session_row.id, int(local_record_id)) if exclude_current_record else None,
         )
-    if result["classification"] == "allowed_versioning" and not allow_allowed_versioning:
-        raise DatasetIntegrityConflictError(
-            "This source path is only valid as a same-lineage versioning operation.",
-            details=result,
-        )
+        if member.get("entity_key"):
+            result["candidate_entity_key"] = member["entity_key"]
+        if result["classification"] == "blocker":
+            raise DatasetIntegrityConflictError(
+                "Duplicate dataset source detected. The requested record operation is blocked.",
+                details=result,
+            )
+        if result["classification"] == "allowed_versioning" and not allow_allowed_versioning:
+            raise DatasetIntegrityConflictError(
+                "This source path is only valid as a same-lineage versioning operation.",
+                details=result,
+            )

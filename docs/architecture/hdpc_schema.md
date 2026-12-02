@@ -1,11 +1,11 @@
-# HDPC Schema (`webhdp-local-2`)
+# HDPC Schema (`webhdp-local-3`)
 
 This document describes the canonical WebHDP `.hdpc` SQLite schema used by the local-first session and Zenodo workflows.
 
 ## 1. Format Contract
 
 - Storage engine: SQLite
-- Canonical schema version: `webhdp-local-2`
+- Canonical schema version: `webhdp-local-3`
 - Authoritative schema marker: single-row `hdpc_schema_meta`
 - Human-readable mirror: `project_info.hdpc_schema_version`
 
@@ -21,7 +21,11 @@ WebHDP creates new `.hdpc` files directly in this format and migrates older writ
 | `file_scan_settings` | One row per modality for scan setup | `project_id`, `modality`, `scan_options` |
 | `source_files` | Source and derived file inventory | `file_id`, `project_id`, `absolute_path`, `relative_path`, `filename`, `file_type`, `status`, `parent_file_id`, `validation_report_json` |
 | `zenodo_records` | Local record lifecycle and remote identity | `record_id`, `project_id`, `source_file_id`, `record_status`, `zenodo_record_id`, `concept_rec_id`, `version`, `version_rank`, `previous_record_id` |
-| `record_files_map` | Files attached to a record | `record_id`, `file_id`, `file_path`, `file_purpose`, `upload_status` |
+| `record_files_map` | Files attached to a record | `record_id`, `file_id`, `file_path`, `file_purpose`, `deposit_key`, `upload_status` |
+| `deposit_layout_settings` | Persistent project namespace and default grouping for new submissions | `namespace`, `layout_json` |
+| `deposit_record_layout` | Layout and group title selected for each prepared edition | `record_id`, `layout`, `group_key`, `title` |
+| `record_entities` | Descriptive metadata and original source for each entity in a deposit | `record_id`, `entity_key`, `source_path`, `source_file_id`, `metadata_json` |
+| `record_entity_files` | Entity-to-file associations, including shared files and the entry point of a generated source ZIP | `record_id`, `entity_key`, `file_id`, `file_purpose`, `member_path` |
 | `zenodo_record_links` | Named remote links for a record | `record_id`, `link_rel`, `link_url` |
 | `zenodo_record_snapshots` | Stored remote/local API snapshots | `record_id`, `snapshot_stage`, `http_status`, `payload_json` |
 | `hdpc_provenance` | Portable creator and institution provenance | `creator_user_public_id`, `institution_public_id`, `source_session_id` |

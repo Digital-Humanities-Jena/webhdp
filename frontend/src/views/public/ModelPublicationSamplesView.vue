@@ -28,7 +28,7 @@
       </div>
       <section v-if="batchSample" aria-labelledby="batch-title" class="mt-9 max-w-xl">
         <h2 id="batch-title" class="text-xl font-semibold">Batch sample</h2>
-        <p class="mb-4 mt-1 text-sm text-slate-600">Three models share one metadata spreadsheet. WebHDP creates one Sandbox draft for each row.</p>
+        <p class="mb-4 mt-1 text-sm text-slate-600">Three models share one metadata spreadsheet. Choose one Sandbox draft per model or combine the three models in a single deposit.</p>
         <ModelSampleCard :sample="batchSample" />
       </section>
     </main>

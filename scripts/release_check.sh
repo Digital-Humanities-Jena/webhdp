@@ -11,6 +11,9 @@ enabled() {
   [[ "${1:-}" =~ ^(1|true|yes|on)$ ]]
 }
 
+echo "==> Release version consistency"
+uv run python scripts/check_release_versions.py
+
 echo "==> Developer documentation catalog"
 uv run python scripts/check_developer_docs.py
 
@@ -50,7 +53,8 @@ echo "==> HPC-Link backend tests"
 (
   cd hpc-link
   CORS_ORIGINS='["http://localhost:5173","http://127.0.0.1:5173"]' \
-    uv run --with pytest --with pytest-asyncio --with-requirements requirements.lock python -m pytest
+    uv run --no-project --python 3.11 --with pytest --with pytest-asyncio --with-requirements requirements.lock \
+      --with-requirements scripts/hdm-runtime.in python -m pytest
 )
 
 echo "==> HPC-Link frontend lint/build/audit"

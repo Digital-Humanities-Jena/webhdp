@@ -14,7 +14,8 @@ from services.hdpc_schema_service import connect_hdpc
 from services.lod_artifact_service import generate_artifacts, record_lod_readiness, suspend_previous_artifacts
 from services.pipeline_execution_lock import PipelineAlreadyRunning, session_pipeline_lock
 from services.session_batch_service import execute_session_batch_operation
-from test_hdpc_zenodo_service import _create_hdpc_with_source, _DummyZenodoHttp
+from test_hdpc_zenodo_service import _create_hdpc_with_source
+from test_hdm_deposit import Repository
 from test_lod_reliability import services_app, specification
 
 
@@ -40,7 +41,7 @@ def record(tmp_path):
         hdpc = str(tmp_path / 'project.hdpc')
         _create_hdpc_with_source(hdpc, str(tmp_path))
         create_local_record_with_metadata(hdpc, file_id=101, metadata={'title': 'Object'}, access_token='test-token')
-        http = _DummyZenodoHttp()
+        http = Repository()
         create_api_draft(hdpc, 1, http=http)
         from services.lod_artifact_service import current_record_context
         initial_record = current_record_context(hdpc, 1)
@@ -191,8 +192,8 @@ def test_disabled_remote_file_removal_recovers_after_lost_response(record):
         delete(*args, **kwargs)
         raise ConnectionError('response lost')
     with patch.object(http, 'delete', side_effect=lost_response):
-        with pytest.raises(ConnectionError):
-            upload_files_for_deposition(hdpc, 1, http=http)
+        interrupted = upload_files_for_deposition(hdpc, 1, http=http)
+        assert not interrupted["success"]
     assert record_lod_readiness(hdpc, 1)['pending_upload_count'] == 1
     assert upload_files_for_deposition(hdpc, 1, http=http)['success']
     assert record_lod_readiness(hdpc, 1)['state'] == 'uploaded'

@@ -5,6 +5,7 @@ The digital dataset is an E73 Information Object. Creators describe creation of
 that dataset, not manufacture of the physical heritage object it may depict.
 """
 
+import hashlib
 import json
 from urllib.parse import quote
 
@@ -24,7 +25,11 @@ def generate_linked_data(metadata, record, *, main_file_key, additional_files=No
     record_url = edm.get_record_html_url(record)
     if not record.get("id") or not record_url.startswith("https://"):
         raise ValueError("Linked-data exports require a stable Zenodo record identifier")
-    subject = URIRef(record_url + "#dataset")
+    entity_key = record.get("entity_key")
+    fragment = record_url + "#"
+    if entity_key:
+        fragment += "subject-" + hashlib.sha256(entity_key.encode()).hexdigest()[:24] + "-"
+    subject = URIRef(fragment + "dataset")
     graph = Graph()
     graph.bind("crm", CRM)
     graph.bind("dcterms", DCTERMS)
@@ -32,7 +37,7 @@ def generate_linked_data(metadata, record, *, main_file_key, additional_files=No
     graph.add((subject, RDF.type, CRM.E73_Information_Object))
     graph.add((subject, DCTERMS.isReferencedBy, URIRef(record_url)))
     title = str(metadata.get("title") or main_file_key).strip()
-    title_node = URIRef(record_url + "#title")
+    title_node = URIRef(fragment + "title")
     graph.add((subject, CRM.P102_has_title, title_node))
     graph.add((title_node, RDF.type, CRM.E35_Title))
     graph.add((title_node, CRM.P190_has_symbolic_content, Literal(title)))
@@ -40,7 +45,10 @@ def generate_linked_data(metadata, record, *, main_file_key, additional_files=No
     if metadata.get("description"):
         graph.add((subject, CRM.P3_has_note, Literal(str(metadata["description"]))))
     doi = (record.get("metadata") or {}).get("prereserve_doi", {}).get("doi") or record.get("doi")
-    if doi:
+    if entity_key:
+        graph.add((subject, DCTERMS.identifier, Literal(entity_key)))
+        graph.add((subject, DCTERMS.isPartOf, URIRef("https://doi.org/" + str(doi) if doi else record_url)))
+    elif doi:
         graph.add((subject, DCTERMS.identifier, URIRef("https://doi.org/" + str(doi))))
     license_value = metadata.get("license")
     if isinstance(license_value, dict):
@@ -60,14 +68,14 @@ def generate_linked_data(metadata, record, *, main_file_key, additional_files=No
                 graph.add((subject, DCTERMS.subject, Literal(keyword.strip())))
     creators = metadata.get("creators") or []
     if isinstance(creators, list) and creators:
-        creation = URIRef(record_url + "#creation")
+        creation = URIRef(fragment + "creation")
         graph.add((creation, RDF.type, CRM.E65_Creation))
         graph.add((creation, CRM.P94_has_created, subject))
         for index, creator in enumerate(creators):
             name = creator.get("name") if isinstance(creator, dict) else str(creator)
             if not name:
                 continue
-            actor = URIRef(record_url + f"#creator-{index + 1}")
+            actor = URIRef(fragment + f"creator-{index + 1}")
             graph.add((actor, RDF.type, CRM.E39_Actor))
             graph.add((actor, RDFS.label, Literal(name)))
             graph.add((creation, CRM.P14_carried_out_by, actor))

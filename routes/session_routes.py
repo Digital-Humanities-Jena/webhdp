@@ -1930,6 +1930,7 @@ def _build_session_record_payload(session_row: DBSession, base_record: dict[str,
         "source_file_name": source_file.get("filename"),
         "source_file_path": source_file.get("absolute_path"),
         "dataset_key": record_dataset_key or None,
+        "deposit_layout": base_record.get("deposit_layout") or {"layout": "per_entity"},
         "file_count": len(file_items),
         "files": file_items,
         "provenance": {
@@ -3556,6 +3557,47 @@ def get_session_file_hierarchy(session_id, file_id):
         return APIResponse.server_error("Failed to retrieve file hierarchy")
 
 
+@session_bp.route("/<int:session_id>/deposit-layout", methods=["GET", "PUT"])
+@jwt_required()
+def session_deposit_layout(session_id):
+    from services.deposit_layout_service import get_layout, save_layout
+    editing = request.method == "PUT"
+    session, _, error = get_session_with_permission(
+        session_id, permission="edit" if editing else "view", require_mutable=editing)
+    if error is not None:
+        return error
+    path = _resolve_existing_hdpc_path(session.hdpc_path)
+    if not path:
+        return APIResponse.error("SOURCE_UNAVAILABLE", "Session project file is unavailable.", 503)
+    try:
+        data = save_layout(path, request.get_json(silent=True)) if editing else get_layout(path)
+        return APIResponse.success(data=data)
+    except ValueError as exc:
+        return APIResponse.validation_error(str(exc))
+
+
+@session_bp.route("/<int:session_id>/records/<int:local_record_id>/entities", methods=["GET"])
+@jwt_required()
+def get_session_record_entities(session_id, local_record_id):
+    from services.deposit_layout_service import record_entities
+    from services.deposit_manifest_discovery import discovery_page
+
+    _, path, error = _get_session_with_hdpc_access(session_id, int(get_jwt_identity()))
+    if error is not None:
+        return error
+    try:
+        page = discovery_page(request.args.get("page", "1"))
+        data = record_entities(path, local_record_id, page=page, search=request.args.get("q", ""))
+        from services.zenodo_metadata_normalizer import normalize_zenodo_metadata
+        for member in data["entities"]:
+            member["metadata"] = normalize_zenodo_metadata(member["metadata"], apply_defaults=False)
+        return APIResponse.success(data=data)
+    except ValueError as exc:
+        return APIResponse.validation_error(str(exc))
+    except LookupError:
+        return APIResponse.not_found("Record not found in this session")
+
+
 @session_bp.route("/<int:session_id>/records/<int:local_record_id>/files", methods=["GET"])
 @jwt_required()
 def get_session_record_files(session_id, local_record_id):
@@ -4513,6 +4555,9 @@ def get_cross_session_records_explorer():
         max_records = max(1, min(max_records or 500, 2000))
 
         search_query = (request.args.get("q") or "").strip().lower()
+        layout_filter = (request.args.get("layout") or "all").strip().lower()
+        if layout_filter not in ("all", "grouped", "per_entity"):
+            return APIResponse.validation_error("Unknown deposit layout filter.")
         status_filter = (request.args.get("status") or "all").strip().lower()
         sort_by = (request.args.get("sort") or "updated_desc").strip().lower()
 
@@ -4585,11 +4630,16 @@ def get_cross_session_records_explorer():
         for record in explorer_records:
             if not status_matches(record.get("record_status")):
                 continue
+            layout = record.get("deposit_layout") or {}
+            if layout_filter != "all" and layout.get("layout", "per_entity") != layout_filter:
+                continue
 
             if search_query:
                 haystack = " ".join(
                     [
                         str(record.get("record_title") or ""),
+                        str(layout.get("group_key") or ""),
+                        str(layout.get("title") or ""),
                         str(record.get("zenodo_doi") or ""),
                         str(record.get("zenodo_record_id") or ""),
                         str(record.get("concept_rec_id") or ""),
@@ -4629,6 +4679,7 @@ def get_cross_session_records_explorer():
                 },
                 "filters": {
                     "q": search_query,
+                    "layout": layout_filter,
                     "status": status_filter,
                     "session_id": session_id_filter,
                     "owner_user_id": owner_filter,
@@ -4960,7 +5011,7 @@ def record_lod_recovery(session_id, local_record_id):
     from contextlib import nullcontext
     from services.hdpc_schema_service import connect_hdpc
     from services.lod_artifact_service import (
-        FILENAMES, current_record_context, generate_artifacts, load_record_manifest, lod_record_is_finalized,
+        FILENAMES, current_record_context, grouped_entities, entity_files, generate_artifacts, load_record_manifest, lod_record_is_finalized,
         policy_error, record_context_changed, record_lod_readiness, suspend_previous_artifacts,
     )
     from services.lod_reliability import digest
@@ -4977,13 +5028,18 @@ def record_lod_recovery(session_id, local_record_id):
     root = Path(session.hdpc_path).resolve().parent / 'outputs' / f'record-{local_record_id}'
     with session_pipeline_lock(session.hdpc_path) if request.method == 'POST' else nullcontext():
         try:
-            manifest_path, manifest = load_record_manifest(session.hdpc_path, local_record_id)
+            keys = grouped_entities(session.hdpc_path, local_record_id)
+            key = request.args.get('entity_key', keys[0] if keys else None)
+            if key is not None and key not in keys:
+                return APIResponse.not_found('Entity not found in this deposit.')
+            selection = {'entity_keys': keys, 'selected_entity_key': key}
+            manifest_path, manifest = load_record_manifest(session.hdpc_path, local_record_id, key)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return APIResponse.validation_error('The saved metadata report is unreadable. Start a new pipeline run to regenerate metadata.')
         if not manifest:
             if request.method == 'POST' or request.args.get('format'):
                 return APIResponse.validation_error('The saved metadata report is missing. Start a new pipeline run to regenerate metadata.')
-            return APIResponse.success(data={'formats': {}, 'available': False, 'readiness': record_lod_readiness(session.hdpc_path, local_record_id)})
+            return APIResponse.success(data={**selection, 'formats': {}, 'available': False, 'readiness': record_lod_readiness(session.hdpc_path, local_record_id)})
         with connect_hdpc(session.hdpc_path, readonly=True) as conn:
             row = conn.execute('SELECT record_status FROM zenodo_records WHERE record_id = ?', (local_record_id,)).fetchone()
         finalized = row is not None and lod_record_is_finalized(row[0])
@@ -5024,13 +5080,18 @@ def record_lod_recovery(session_id, local_record_id):
         if request.method == 'POST':
             if not row or finalized:
                 return APIResponse.validation_error('Only an existing unpublished draft can regenerate metadata')
-            suspend_previous_artifacts(session.hdpc_path, local_record_id)
+            suspend_previous_artifacts(session.hdpc_path, local_record_id, key)
             def register(path, validation):
-                result = add_local_source_files(session.hdpc_path, absolute_file_paths=[path], record_id_to_associate=local_record_id, pipeline_name='lod_generation', step_name='metadata_generator', validation_reports={path: validation})
+                result = add_local_source_files(session.hdpc_path, absolute_file_paths=[path], record_id_to_associate=local_record_id, pipeline_name='lod_generation', step_name='metadata_generator', validation_reports={path: validation}, entity_key=key)
                 if not result.get('success') or result.get('errors_count'):
                     raise ValueError('Could not register the validated artifact')
             try:
                 specification = {**manifest['request'], 'record': current_record_context(session.hdpc_path, local_record_id) if record_changed else manifest['request']['record']}
+                if key:
+                    files = entity_files(session.hdpc_path, local_record_id, key)
+                    if specification['main_file_key'] not in {f['deposit_key'] for f in files}:
+                        return APIResponse.validation_error('The selected entity payload changed. Rerun the pipeline with the current files.')
+                    specification['record']['files'] = [{'key': f['deposit_key'], 'size': f['size_bytes'] or 0} for f in files]
                 _, manifest = generate_artifacts(str(manifest_path.parent), specification, register, hdpc_path=session.hdpc_path, record_id=local_record_id)
             except ValueError as exc:
                 return APIResponse.validation_error(str(exc))
@@ -5054,5 +5115,130 @@ def record_lod_recovery(session_id, local_record_id):
                 status['validation'] = {'valid': False, 'errors': ['Stored artifact integrity check failed']}
     # Do not expose the private request or local paths in the report.
     formats = {key: {field: value for field, value in status.items() if field not in ('path',)} for key, status in manifest['formats'].items()}
-    readiness = record_lod_readiness(session.hdpc_path, local_record_id, check_current_policy=not finalized)
-    return APIResponse.success(data={'formats': formats, 'available': True, 'readiness': readiness})
+    readiness = record_lod_readiness(session.hdpc_path, local_record_id, check_current_policy=not finalized, entity_key=key)
+    return APIResponse.success(data={**selection, 'formats': formats, 'available': True, 'readiness': readiness})
+
+
+def _session_manifest_record(session_id, local_record_id, user_id):
+    session, hdpc_path, error = _get_session_with_hdpc_access(session_id, user_id)
+    if error is not None:
+        return None, None, error
+    inventory = read_session_record_inventory(session)
+    record = next((row for row in inventory.get("visible_records") or []
+                   if int(row.get("local_record_id") or 0) == local_record_id), None)
+    if record is None:
+        return None, None, APIResponse.not_found("Record not found in this session")
+    return hdpc_path, record, None
+
+
+def _stream_manifest_asset(hdpc_path, local_record_id, record, asset_id, *, edition=None):
+    import hashlib
+    import hmac
+    from services.local_deposit_manifest import load_local_manifest, open_local_manifest_asset
+    from services.manifest_download import attachment_name
+
+    _, package = load_local_manifest(hdpc_path, local_record_id, record)
+    if package is None:
+        return APIResponse.not_found("A verified local manifest is unavailable")
+    if edition and not hmac.compare_digest(edition, hashlib.sha256(package[2]).hexdigest()):
+        return APIResponse.error("ASSET_UNAVAILABLE", "The verified deposit has changed. Request the download again.", 409)
+    try:
+        asset = open_local_manifest_asset(package, asset_id)
+    except (ValueError, OSError):
+        return APIResponse.error("ASSET_UNAVAILABLE", "The staged file is missing or differs from the verified descriptor", 409)
+    if asset is None:
+        return APIResponse.not_found("No staged file matches this identifier")
+    stream, filename, length, mimetype = asset
+    try:
+        response = send_file(stream, as_attachment=True, download_name=attachment_name(filename), mimetype=mimetype, conditional=False)
+        response.make_conditional(request, accept_ranges=True, complete_length=length)
+    except Exception:
+        stream.close()
+        raise
+    if response.status_code == 200:
+        response.content_length = length
+    response.headers["X-Accel-Buffering"] = "no"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@session_bp.route("/<int:session_id>/records/<int:local_record_id>/manifest/download-grant", methods=["POST"])
+@jwt_required()
+def grant_session_manifest_download(session_id, local_record_id):
+    from flask_jwt_extended import get_jwt
+    from services.local_deposit_manifest import DESCRIPTOR, load_local_manifest
+    from services import manifest_download
+
+    hdpc_path, record, error = _session_manifest_record(session_id, local_record_id, int(get_jwt_identity()))
+    if error is not None:
+        return error
+    data = request.get_json(silent=True) or {}
+    asset = data.get("asset") if isinstance(data, dict) else None
+    mode = data.get("transport") if isinstance(data, dict) else None
+    if not isinstance(asset, str) or not 0 < len(asset) <= 2048 or mode not in ("cookie", "form"):
+        return APIResponse.validation_error("A valid asset and native download transport are required.")
+    _, package = load_local_manifest(hdpc_path, local_record_id, record)
+    if not package or (asset != DESCRIPTOR and not any(n.get("@id") == asset and n.get("@type") == "File"
+                                                       for n in package[0]["@graph"])):
+        return APIResponse.not_found("The verified asset is unavailable.")
+    origin = request.headers.get("Origin") if mode == "form" else None
+    if mode == "form" and (not origin or origin == "null"):
+        return APIResponse.validation_error("A browser origin is required for this download.")
+    ticket = manifest_download.issue(get_jwt(), session_id, local_record_id, asset, package[2], mode, origin)
+    response, status = APIResponse.success(data={"grant": ticket} if mode == "form" else {"ready": True})
+    if mode == "cookie":
+        path = request.script_root + request.path.rsplit("/", 1)[0] + "/stream"
+        response.set_cookie(manifest_download.cookie_name(asset), ticket, path=path, httponly=True, samesite="Strict",
+                            secure=request.is_secure or bool(current_app.config.get("SESSION_COOKIE_SECURE")),
+                            max_age=manifest_download.LIFETIME)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response, status
+
+
+@session_bp.route("/<int:session_id>/records/<int:local_record_id>/manifest/stream", methods=["GET", "POST"])
+def stream_session_manifest_asset(session_id, local_record_id):
+    from services import manifest_download
+    if request.method == "POST" and (request.content_length is None or request.content_length > 12_288
+                                     or request.mimetype != "application/x-www-form-urlencoded"):
+        return APIResponse.validation_error("Invalid native download request.")
+    form = request.method == "POST"
+    asset = (request.form if form else request.args).get("asset", "")
+    if not 0 < len(asset) <= 2048:
+        return APIResponse.validation_error("Invalid asset identifier.")
+    ticket = request.form.get("grant", "") if form else request.cookies.get(manifest_download.cookie_name(asset), "")
+    granted = manifest_download.redeem(ticket, session_id, local_record_id, asset, "form" if form else "cookie",
+                                       request.headers.get("Origin") if form else None)
+    if not granted:
+        return APIResponse.unauthorized("Request a new download from this session.")
+    user_id, edition = granted
+    hdpc_path, record, error = _session_manifest_record(session_id, local_record_id, user_id)
+    if error is not None:
+        return error
+    return _stream_manifest_asset(hdpc_path, local_record_id, record, asset, edition=edition)
+
+
+@session_bp.route("/<int:session_id>/records/<int:local_record_id>/manifest", methods=["GET"])
+@session_bp.route("/<int:session_id>/records/<int:local_record_id>/manifest/download", methods=["GET"])
+@jwt_required()
+def get_session_deposit_manifest(session_id, local_record_id):
+    from services.deposit_manifest_discovery import representation_query
+    from services.local_deposit_manifest import discover_local_manifest
+    from services.public_oembed_service import PublicRecordError
+
+    hdpc_path, record, error = _session_manifest_record(session_id, local_record_id, int(get_jwt_identity()))
+    if error is not None:
+        return error
+    if request.path.endswith("/download"):
+        asset_id = request.args.get("asset", "")
+        if not 0 < len(asset_id) <= 2048:
+            return APIResponse.validation_error("Asset identifier is invalid")
+        return _stream_manifest_asset(hdpc_path, local_record_id, record, asset_id)
+    try:
+        data = discover_local_manifest(hdpc_path, local_record_id, record, **representation_query(request.args))
+    except PublicRecordError as exc:
+        return APIResponse.validation_error(str(exc))
+    response, status = APIResponse.success(data=data)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response, status

@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,7 +13,10 @@ import pytest
 def test_local_initialization_is_private_and_never_resets_existing_keys(tmp_path, offline):
     script = tmp_path / "scripts" / "init_local_compose.py"
     script.parent.mkdir()
-    shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / script.name, script)
+    root = Path(__file__).resolve().parents[1]
+    shutil.copyfile(root / "scripts" / script.name, script)
+    shutil.copyfile(root / "version.json", tmp_path / "version.json")
+    version = json.loads((root / "version.json").read_text())["version"]
     args = [sys.executable, str(script), "--port", "18080"]
     if offline:
         args += ["--offline", "--image-tag", "local-test"]
@@ -25,6 +29,7 @@ def test_local_initialization_is_private_and_never_resets_existing_keys(tmp_path
     files = settings["COMPOSE_FILE"].split(os.pathsep)
     assert files[:2] == ["docker-compose.prod.yml", "docker-compose.local.yml"]
     assert files[2:] == (["docker-compose.offline.yml"] if offline else [])
+    assert settings["WEBHDP_IMAGE_TAG"] == ("local-test" if offline else f"local-{version}")
     assert settings["WEBHDP_HTTP_BIND"] == "127.0.0.1" and settings["WEBHDP_HTTP_PORT"] == "18080"
     assert settings["WEBHDP_ADVISORY_ENABLED"] == "false" and not settings["WEBHDP_ADVISORY_MODEL_PROFILES"]
     first = env.read_bytes()

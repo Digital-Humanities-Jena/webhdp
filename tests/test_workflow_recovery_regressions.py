@@ -6,7 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from test_lod_reliability import services_app, specification as base_specification
-from test_hdpc_zenodo_service import _create_hdpc_with_source, _DummyZenodoHttp
+from test_hdpc_zenodo_service import _create_hdpc_with_source
+from test_hdm_deposit import Repository
 from services.edm_service import EDM_SCHEMA_VERSION
 from services.hdpc_local_service import add_local_source_files, create_local_record_with_metadata, read_hdpc_record_context
 from services.hdpc_zenodo_service import create_api_draft, upload_files_for_deposition, publish_record
@@ -68,7 +69,7 @@ def record(tmp_path):
     hdpc = str(tmp_path / 'project.hdpc')
     _create_hdpc_with_source(hdpc, str(tmp_path))
     create_local_record_with_metadata(hdpc, file_id=101, metadata={'title': 'Object'}, is_sandbox=True, access_token='test-token')
-    http = _DummyZenodoHttp()
+    http = Repository()
     create_api_draft(hdpc, 1, http=http)
     output = str(tmp_path / 'outputs' / 'record-1' / 'model')
     def register(path, validation):

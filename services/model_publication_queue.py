@@ -27,6 +27,7 @@ ACCOUNT_DAILY_JOBS = 10
 ACCOUNT_WORKSPACE_BYTES = 256 * 1024**2
 ONE_DAY = 24 * 3600
 PRACTICE_HEARTBEAT = ".practice-heartbeat"
+GROUP_HEARTBEAT = ".grouped-model-heartbeat"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -71,6 +72,16 @@ def worker_ready(base):
 
 def practice_worker_ready(base):
     return _heartbeat_recent(base / PRACTICE_HEARTBEAT)
+
+
+def group_worker_ready(base):
+    return _heartbeat_recent(base / GROUP_HEARTBEAT)
+
+
+def deposit_count(parameters):
+    if parameters.get("run_mode") == "practice":
+        return 0
+    return 1 if parameters.get("deposit_layout") == "grouped" else parameters.get("model_count", 1)
 
 
 @contextmanager
@@ -140,8 +151,13 @@ def reserve(base, *, user_id, sign_in, request_key, demo_window, parameters):
             (user_id, sign_in, request_key),
         ).fetchone()
         if existing:
-            if json.loads(existing["input_json"]).get("run_mode", "sandbox") != parameters.get("run_mode", "sandbox"):
+            previous = json.loads(existing["input_json"])
+            if previous.get("run_mode", "sandbox") != parameters.get("run_mode", "sandbox"):
                 raise QueueError("This request identity belongs to a different run mode. Start a new request.", 409)
+            if (previous.get("deposit_layout", "per_entity"), previous.get("group_title")) != (
+                parameters.get("deposit_layout", "per_entity"), parameters.get("group_title")
+            ):
+                raise QueueError("This request identity belongs to a different deposit layout or title.", 409)
             if existing["status"] == "staging":
                 raise QueueError("This upload is still being saved. Try again in a moment.", 409)
             return existing["id"], False
@@ -152,16 +168,17 @@ def reserve(base, *, user_id, sign_in, request_key, demo_window, parameters):
         if active >= MAX_ACTIVE or (not demo_window and regular_active >= MAX_ACTIVE - DEMO_QUEUE_RESERVE):
             raise QueueError("The queue is full. Try again after a run finishes.", 429, code="MODEL_PUBLICATION_QUEUE_FULL")
         model_count = parameters.get("model_count", 1)
-        sample = parameters.get("sample_id") or parameters.get("practice_sample_id")
+        sample = parameters.get("sample_id") or parameters.get("practice_sample_id") or parameters.get("grouped_sample_id")
         budget = SAMPLE_RESERVATION * model_count if sample else RUN_RESERVATION
         if demo_window:
             total, own = conn.execute(
-                """SELECT coalesce(sum(coalesce(json_extract(input_json, '$.model_count'), 1)), 0),
+                """SELECT coalesce(sum(CASE WHEN json_extract(input_json, '$.deposit_layout')='grouped'
+                                         THEN 1 ELSE coalesce(json_extract(input_json, '$.model_count'), 1) END), 0),
                           count(CASE WHEN sign_in=? AND status IN ('staging','queued','running') THEN 1 END)
                    FROM jobs WHERE user_id=? AND demo_window=?""",
                 (sign_in, user_id, demo_window),
             ).fetchone()
-            if total + model_count > 30 or own:
+            if total + deposit_count(parameters) > 30 or own:
                 raise QueueError("This demonstration has reached its run limit, or a run on this browser is already in progress.", 429, code="MODEL_PUBLICATION_DEMO_LIMIT")
         else:
             usage = _account_usage(conn, user_id, now)
@@ -274,5 +291,7 @@ def serialize(job):
     return {**data, **{field: job[field] for field in fields},
             "run_mode": parameters.get("run_mode", "sandbox"),
             "model_count": parameters.get("model_count", 1),
+            "deposit_layout": parameters.get("deposit_layout", "per_entity"),
+            "deposit_count": deposit_count(parameters),
             "ahead": job["ahead"] if job["status"] == "queued" else None,
             "position": job["ahead"] + 1 if job["status"] == "queued" else None}

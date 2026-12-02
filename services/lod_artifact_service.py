@@ -3,6 +3,7 @@
 The manifest is private recovery state, never a record attachment. Retrying this
 operation does not create a remote draft or execute a renderer or upload.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,18 +59,98 @@ def record_context_changed(manifest, hdpc_path, record_id):
         return True
 
 
-def load_record_manifest(hdpc_path, record_id):
+def grouped_entities(hdpc_path, record_id):
+    from services.hdpc_schema_service import connect_hdpc, table_exists
+    with connect_hdpc(hdpc_path, readonly=True) as conn:
+        if not table_exists(conn.cursor(), 'deposit_record_layout'):
+            return []
+        rows = conn.execute("""SELECT e.entity_key FROM record_entities e JOIN deposit_record_layout d USING(record_id)
+            WHERE e.record_id=? AND d.layout='grouped' ORDER BY e.entity_key""", (record_id,))
+        return [row[0] for row in rows]
+
+
+def entity_files(hdpc_path, record_id, entity_key):
+    """Select the assigned payload and its exact uploaded keys, excluding generated metadata."""
+    from services.hdpc_schema_service import connect_hdpc
+    import sqlite3
+    with connect_hdpc(hdpc_path, readonly=True, row_factory=sqlite3.Row) as conn:
+        return [dict(row) for row in conn.execute("""
+            SELECT s.filename, s.absolute_path, s.size_bytes, ef.file_purpose, r.deposit_key
+            FROM record_entity_files ef JOIN record_files_map r USING(record_id,file_id)
+            JOIN source_files s USING(file_id)
+            WHERE ef.record_id=? AND ef.entity_key=? AND r.upload_status NOT IN ('disabled','removal_pending')
+            AND COALESCE(s.pipeline_source,'')!='lod_generation' ORDER BY ef.file_id""", (record_id, entity_key))]
+
+
+def _scope_xml(standard, content, record_url, entity_key, record):
+    """Bind the primary description to its entity and retain the deposit as its host."""
+    from lxml import etree
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    root = etree.fromstring(content.encode(), parser)
+    subject = record_url + '#subject-' + hashlib.sha256(entity_key.encode()).hexdigest()[:24]
+    if standard == 'edm':
+        edm = '{http://www.europeana.eu/schemas/edm/}'
+        rdf = '{http://www.w3.org/1999/02/22-rdf-syntax-ns#}'
+        chos = root.findall(edm + 'ProvidedCHO')
+        aggregations = root.findall('{http://www.openarchives.org/ore/terms/}Aggregation')
+        if len(chos) != 1 or len(aggregations) != 1:
+            raise ValueError('Grouped EDM requires one ProvidedCHO and one Aggregation per entity.')
+        chos[0].set(rdf + 'about', subject)
+        aggregations[0].set(rdf + 'about', subject + '-aggregation')
+        for link in aggregations[0].findall(edm + 'aggregatedCHO'):
+            link.set(rdf + 'resource', subject)
+        doi = record.get('doi') or (record.get('metadata') or {}).get('prereserve_doi', {}).get('doi')
+        host_ids = {record_url, str(record['id']), str(doi or ''), 'https://doi.org/' + str(doi or '')}
+        replaced = False
+        for node in list(chos[0]):
+            if node.tag == '{http://purl.org/dc/elements/1.1/}identifier' and (node.text or '') in host_ids:
+                if replaced:
+                    chos[0].remove(node)
+                else:
+                    node.text = entity_key
+                    replaced = True
+            if node.tag == '{http://www.w3.org/2002/07/owl#}sameAs' and node.get(rdf + 'resource') in host_ids:
+                chos[0].remove(node)
+    else:
+        mods = '{http://www.loc.gov/mods/v3}'
+        root.set('OBJID', subject)
+        for entry in root.iter(mods + 'mods'):
+            host = etree.Element(mods + 'relatedItem', type='host')
+            for node in list(entry.findall(mods + 'identifier')):
+                if node.get('type') in ('doi', 'zenodo'):
+                    host.append(node)
+            if len(host):
+                entry.append(host)
+            etree.SubElement(entry, mods + 'identifier', type='uri').text = subject
+    return etree.tostring(root, encoding='unicode')
+
+
+def _snapshot_stage(entity_key):
+    if entity_key is None:
+        return 'lod_generation'
+    return 'lod_generation:' + hashlib.sha256(entity_key.encode()).hexdigest()
+
+
+def _file_scope(entity_key, record_id):
+    if entity_key is None:
+        return '', ()
+    return ' AND file_id IN (SELECT file_id FROM record_entity_files WHERE record_id=? AND entity_key=?)', (record_id, entity_key)
+
+
+def load_record_manifest(hdpc_path, record_id, entity_key=None):
     """Read private recovery state even if the output directory was lost."""
     from services.hdpc_schema_service import connect_hdpc, table_exists
     root = Path(hdpc_path).resolve().parent / 'outputs' / f'record-{int(record_id)}'
     with connect_hdpc(hdpc_path) as conn:
-        row = conn.execute("SELECT payload_json FROM zenodo_record_snapshots WHERE record_id = ? AND snapshot_stage = 'lod_generation' ORDER BY snapshot_id DESC LIMIT 1", (int(record_id),)).fetchone() if table_exists(conn.cursor(), 'zenodo_record_snapshots') else None
+        row = conn.execute("SELECT payload_json FROM zenodo_record_snapshots WHERE record_id = ? AND snapshot_stage = ? ORDER BY snapshot_id DESC LIMIT 1", (int(record_id), _snapshot_stage(entity_key))).fetchone() if table_exists(conn.cursor(), 'zenodo_record_snapshots') else None
     if row:
         saved = json.loads(row[0])
         path = root / saved['directory'] / 'lod-generation.json'
         if not path.resolve().is_relative_to(root) or path.parent == root:
             raise ValueError('The metadata report is outside this record')
         return path, complete_format_states(saved['manifest'])
+    if entity_key is not None:
+        return None, None
     paths = list(root.glob('*/lod-generation.json'))
     if not paths:
         return None, None
@@ -124,10 +205,11 @@ def policy_error(manifest, standard, status):
     return None
 
 
-def reconcile_disabled_formats(hdpc_path, record_id, options):
+def reconcile_disabled_formats(hdpc_path, record_id, options, entity_key=None):
     """Retire disabled attachments locally; remote removal is retried during sync."""
     from services.hdpc_schema_service import connect_hdpc
     with connect_hdpc(hdpc_path) as conn:
+        scope, params = _file_scope(entity_key, record_id)
         for standard, filename in FILENAMES.items():
             if options.get(f'generate_{standard}', True):
                 continue
@@ -135,8 +217,8 @@ def reconcile_disabled_formats(hdpc_path, record_id, options):
                 WHEN upload_status IN ('uploaded', 'validation_pending_uploaded', 'removal_pending')
                      OR COALESCE(zenodo_file_id, '') != '' THEN 'removal_pending' ELSE 'disabled' END
                 WHERE record_id = ? AND file_id IN
-                (SELECT file_id FROM source_files WHERE pipeline_source = 'lod_generation' AND filename = ?)""",
-                (int(record_id), filename))
+                (SELECT file_id FROM source_files WHERE pipeline_source = 'lod_generation' AND filename = ?)""" + scope,
+                (int(record_id), filename, *params))
 
 
 def complete_format_states(manifest):
@@ -155,9 +237,22 @@ def complete_format_states(manifest):
     return manifest
 
 
-def record_lod_readiness(hdpc_path, record_id, *, check_current_policy=True):
+def record_lod_readiness(hdpc_path, record_id, *, check_current_policy=True, entity_key=None):
     """Read artifact readiness. Finalized records can be viewed using saved validation."""
     from services.hdpc_schema_service import connect_hdpc
+    keys = grouped_entities(hdpc_path, record_id) if entity_key is None else []
+    if keys:
+        reports = [record_lod_readiness(hdpc_path, record_id, check_current_policy=check_current_policy,
+                                        entity_key=key) for key in keys]
+        blocked = [r for r in reports if not r['ready']]
+        pending = sum(r['pending_upload_count'] for r in reports)
+        return {'available': any(r['available'] for r in reports), 'ready': not blocked,
+                'blocked_formats': sorted({f for r in reports for f in r['blocked_formats']}),
+                'record_changed': any(r['record_changed'] for r in reports),
+                'recovery_message': next((r['recovery_message'] for r in reports if r['recovery_message']), None),
+                'revalidation_required': any(r['revalidation_required'] for r in reports),
+                'blocked_file_count': sum(r['blocked_file_count'] for r in reports), 'pending_upload_count': pending,
+                'state': 'blocked' if blocked else 'upload_required' if pending else 'uploaded'}
     root = Path(hdpc_path).resolve().parent / 'outputs' / f'record-{int(record_id)}'
     blocked_formats = []
     revalidation_required = False
@@ -165,7 +260,7 @@ def record_lod_readiness(hdpc_path, record_id, *, check_current_policy=True):
     manifest = None
     recovery_message = None
     try:
-        path, manifest = load_record_manifest(hdpc_path, record_id)
+        path, manifest = load_record_manifest(hdpc_path, record_id, entity_key)
         if manifest:
             record_changed = record_context_changed(manifest, hdpc_path, record_id)
             for standard, status in manifest['formats'].items():
@@ -183,7 +278,9 @@ def record_lod_readiness(hdpc_path, record_id, *, check_current_policy=True):
         blocked_formats.append('metadata report')
         recovery_message = 'The saved metadata report is unreadable. Start a new pipeline run to regenerate metadata.'
     with connect_hdpc(hdpc_path) as conn:
-        rows = conn.execute('SELECT rfm.upload_status, sf.pipeline_source FROM record_files_map rfm LEFT JOIN source_files sf ON sf.file_id = rfm.file_id WHERE rfm.record_id = ?', (int(record_id),)).fetchall()
+        scope, params = _file_scope(entity_key, record_id)
+        scope = scope.replace(' AND file_id IN', ' AND rfm.file_id IN')
+        rows = conn.execute('SELECT rfm.upload_status, sf.pipeline_source FROM record_files_map rfm LEFT JOIN source_files sf ON sf.file_id = rfm.file_id WHERE rfm.record_id = ?' + scope, (int(record_id), *params)).fetchall()
     if not manifest and any(row[1] == 'lod_generation' and row[0] != 'disabled' for row in rows):
         blocked_formats.append('metadata report')
         recovery_message = recovery_message or 'The saved metadata report is missing. Start a new pipeline run to regenerate metadata.'
@@ -202,7 +299,7 @@ def generate_artifacts(output_dir, specification, register, progress=None, *, hd
     manifest_path = os.path.join(output_dir, 'lod-generation.json')
     current_policy = validation_policy()
     if hdpc_path is not None and record_id is not None:
-        reconcile_disabled_formats(hdpc_path, record_id, specification['options'])
+        reconcile_disabled_formats(hdpc_path, record_id, specification['options'], specification.get('entity_key'))
     def save_manifest(manifest):
         if hdpc_path is not None and record_id is not None:
             from services.hdpc_schema_service import connect_hdpc
@@ -211,9 +308,10 @@ def generate_artifacts(output_dir, specification, register, progress=None, *, hd
             if not directory.parts:
                 raise ValueError('Metadata outputs need a directory within this record')
             with connect_hdpc(hdpc_path) as conn:
-                conn.execute("DELETE FROM zenodo_record_snapshots WHERE record_id = ? AND snapshot_stage = 'lod_generation'", (int(record_id),))
-                conn.execute("INSERT INTO zenodo_record_snapshots (record_id, snapshot_stage, payload_json) VALUES (?, 'lod_generation', ?)",
-                             (int(record_id), json.dumps({'directory': str(directory), 'manifest': manifest}, default=str)))
+                stage = _snapshot_stage(specification.get('entity_key'))
+                conn.execute("DELETE FROM zenodo_record_snapshots WHERE record_id = ? AND snapshot_stage = ?", (int(record_id), stage))
+                conn.execute("INSERT INTO zenodo_record_snapshots (record_id, snapshot_stage, payload_json) VALUES (?, ?, ?)",
+                             (int(record_id), stage, json.dumps({'directory': str(directory), 'manifest': manifest}, default=str)))
         atomic_write(manifest_path, json.dumps(manifest, indent=2, default=str))
     fingerprint = _generation_fingerprint(specification, current_policy)
     try:
@@ -273,6 +371,22 @@ def generate_artifacts(output_dir, specification, register, progress=None, *, hd
                     metadata = specification['metadata'][standard]
                     kwargs = dict(main_file_key=specification['main_file_key'], additional_files=specification['additional_files'])
                     record = specification['record']
+                    entity_key = specification.get('entity_key')
+                    if entity_key:
+                        from services.edm_service import EdmService
+                        from services.dataset_integrity_service import build_zenodo_direct_file_url
+                        record = {**record, 'entity_key': entity_key}
+                        record_url = EdmService().get_record_html_url(record)
+                        if standard == 'iiif':
+                            from services.deposit_layout_service import scoped_attachment_key
+                            file_key = scoped_attachment_key(entity_key, 'iiif.json')
+                            public_id = build_zenodo_direct_file_url(record_url.startswith('https://sandbox.zenodo.org/'),
+                                                                    record['id'], file_key)
+                            resource = record_url + '/iiif/' + file_key.removesuffix('-iiif.json')
+                            metadata = {**metadata, 'iiif_manifest_id': public_id, 'iiif_grouped_entity': True,
+                                        'iiif_canvas_id': resource + '/canvas/1', 'iiif_scene_id': resource + '/scene/1',
+                                        'iiif_annotation_page_id': resource + '/page/1', 'iiif_annotation_id': resource + '/annotation/1'}
+
                     if standard in ('cidoc_crm', 'jsonld'):
                         from services.linked_data_service import generate_linked_data, validate_linked_data
                         content = generate_linked_data(metadata, record, **kwargs)[standard][1]
@@ -282,6 +396,8 @@ def generate_artifacts(output_dir, specification, register, progress=None, *, hd
                         template_id = (specification.get('templates') or {}).get(standard, {}).get('id') or (specification.get('template_ids') or {}).get(standard) or metadata.get(f'{standard}_template_id')
                         if standard == 'edm':
                             generation = current_app.edm_service.generate_edm_xml_with_report(metadata, record, template_id, validate=False, **kwargs)
+                            if entity_key:
+                                generation['content'] = _scope_xml('edm', generation['content'], record_url, entity_key, record)
                             generation['validation'] = current_app.edm_service.validate_edm_document(
                                 generation['content'], metadata=metadata, include_remote=_requests_validator(current_app.config),
                             )
@@ -290,6 +406,9 @@ def generate_artifacts(output_dir, specification, register, progress=None, *, hd
                             generation['validation'] = generation.get('validation') or current_app.iiif_service.validate_iiif_manifest(generation['content'])
                         else:
                             generation = current_app.mets_service.generate_mets_xml_with_report(metadata, record, template_id, validate=False, **kwargs)
+                            if entity_key:
+                                generation['content'] = _scope_xml('mets', generation['content'], record_url, entity_key, record)
+                                generation['validation'] = None
                             generation['validation'] = generation.get('validation') or current_app.mets_service.validate_mets_xml(generation['content'])
                     validation = generation.get('validation')
                     if not isinstance(validation, dict) or validation.get('valid') is not True:
@@ -323,12 +442,13 @@ def generate_artifacts(output_dir, specification, register, progress=None, *, hd
     return outputs, manifest
 
 
-def suspend_previous_artifacts(hdpc_path, record_id):
+def suspend_previous_artifacts(hdpc_path, record_id, entity_key=None):
     """Old outputs cannot remain pending while their replacement is unverified."""
     from services.hdpc_schema_service import connect_hdpc
     with connect_hdpc(hdpc_path) as conn:
+        scope, params = _file_scope(entity_key, record_id)
         conn.execute("""UPDATE record_files_map SET upload_status = CASE
                         WHEN upload_status IN ('uploaded', 'validation_pending_uploaded') THEN 'validation_pending_uploaded'
                         ELSE 'validation_pending' END
                         WHERE record_id = ? AND upload_status NOT IN ('disabled', 'removal_pending') AND file_id IN
-                        (SELECT file_id FROM source_files WHERE pipeline_source = 'lod_generation')""", (int(record_id),))
+                        (SELECT file_id FROM source_files WHERE pipeline_source = 'lod_generation')""" + scope, (int(record_id), *params))

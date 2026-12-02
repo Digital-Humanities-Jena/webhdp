@@ -6,7 +6,7 @@ from pathlib import Path
 import zipfile
 
 
-def create_source_bundle(source_path, file_tree, output_dir):
+def create_source_bundle(source_path, file_tree, output_dir, *, flat_deposit_keys=False, with_entry=False, allowed_root=None):
     source = Path(source_path).resolve()
     if source.suffix.lower() not in {".gltf", ".obj"}:
         return None
@@ -27,6 +27,9 @@ def create_source_bundle(source_path, file_tree, output_dir):
     )
     if root is None:
         return None
+    allowed_root = Path(allowed_root).resolve() if allowed_root else None
+    if allowed_root and not source.is_relative_to(allowed_root):
+        raise ValueError("The bundle source is outside the session.")
     paths = {source}
     for node in walk(root.get("children")):
         raw_path = node.get("absolute_path") or node.get("path")
@@ -37,8 +40,10 @@ def create_source_bundle(source_path, file_tree, output_dir):
         if path.suffix.lower() == ".zip" and node.get("children"):
             continue
         if path.is_file():
+            if allowed_root and not path.is_relative_to(allowed_root):
+                raise ValueError("The source bundle contains a file outside the session.")
             paths.add(path)
-    if all(path.parent == source.parent for path in paths):
+    if len(paths) == 1 or (not flat_deposit_keys and all(path.parent == source.parent for path in paths)):
         return None
 
     common_root = Path(os.path.commonpath([str(path.parent) for path in paths]))
@@ -55,4 +60,4 @@ def create_source_bundle(source_path, file_tree, output_dir):
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
-    return str(destination)
+    return (str(destination), source.relative_to(common_root).as_posix()) if with_entry else str(destination)

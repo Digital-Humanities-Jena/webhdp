@@ -14,7 +14,7 @@ export default defineConfig({
     { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
   ],
   webServer: [
-    { command: '../.venv/bin/python ../tests/browser_api.py', env: { WEBHDP_BROWSER_TESTING: '1' }, url: 'http://127.0.0.1:4876/__test__/health', reuseExistingServer: false, timeout: 30000 },
+    { command: 'uv run --project .. --frozen python ../tests/browser_api.py', env: { WEBHDP_BROWSER_TESTING: '1' }, url: 'http://127.0.0.1:4876/__test__/health', reuseExistingServer: false, timeout: 30000 },
     { command: 'npm run dev -- --configLoader runner --host 127.0.0.1 --port 4175', env: { VITE_API_URL: 'http://127.0.0.1:4876' }, url: 'http://127.0.0.1:4175', reuseExistingServer: false, timeout: 60000 },
   ],
 })

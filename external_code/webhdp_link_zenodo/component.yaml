@@ -2,7 +2,7 @@ metadata:
   name: link_zenodo_sandbox_draft
   label: Zenodo Sandbox draft upload
   description: Create an unpublished Sandbox draft, upload prepared model files, and download every file to verify its size and SHA-256. Publishing is not implemented.
-  version: 1.0.0
+  version: 1.1.0
   component_schema: 0.1.0-alpha.1
   status: alpha
   tags: [webhdp-link, sandbox-validation]

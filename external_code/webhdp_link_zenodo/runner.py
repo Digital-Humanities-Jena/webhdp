@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
+import fcntl
 import hashlib
 import html
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
+import tempfile
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -16,7 +20,7 @@ import requests
 SANDBOX = "https://sandbox.zenodo.org"
 API = SANDBOX + "/api/deposit/depositions"
 TOKEN_ENV = "WEBHDP_LINK_ZENODO_SANDBOX_TOKEN"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def checksum(path, algorithm="sha256"):
@@ -105,10 +109,48 @@ class SandboxClient:
         return result
 
 
+def model_manifest(paths, output, metadata, identity, day):
+    from hdm.package import DESCRIPTOR, build_package, verify_package, write_manifest
+
+    source, model, report, sidecar, archive = paths
+    plan = {source.name: {"mediaType": "model/obj", "roles": ["source"]},
+            model.name: {"mediaType": "model/gltf-binary", "roles": ["delivery", "derivative"]},
+            report.name: {"mediaType": "application/json", "roles": ["paradata"]},
+            sidecar.name: {"mediaType": "application/json", "roles": ["metadata"]},
+            archive.name: {"mediaType": "application/zip", "inventory": "complete", "roles": ["source-package"]}}
+    model_ref = {"@id": quote(model.name, safe="")}
+    nodes = [{"@id": "#object", "@type": "Thing", "name": metadata["title"]},
+             {"@id": "#access", "@type": ["CreativeWork", "hdm:Representation"], "name": "Access model",
+              "about": {"@id": "#object"}, "mainEntity": model_ref, "hasPart": [model_ref],
+              "hdm:representationType": "3d-access"},
+             {"@id": "#terms", "@type": "CreativeWork", "name": metadata["access_conditions"]}]
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        stage = Path(temp)
+        for path in paths:
+            shutil.copyfile(path, stage / path.name)
+        graph = build_package(stage, plan, name=metadata["title"], description=metadata["description"],
+                              date_published=day, license_id="#terms",
+                              metadata={"root": {"identifier": f"{SANDBOX}/records/{identity}",
+                                                 "mainEntity": {"@id": "#access"}}, "entities": nodes})
+        write_manifest(stage, graph)
+        verified = verify_package(stage)
+        os.replace(stage / DESCRIPTOR, output / DESCRIPTOR)
+    return output / DESCRIPTOR, verified["descriptor"]
+
+
 def create_sandbox_draft(*, metadata_file, model_file, mesh_report, package_file, source, creator_name,
                          output_directory, token, session=None):
     output = Path(output_directory).resolve()
     output.mkdir(parents=True, exist_ok=True)
+    with (output / "sandbox-operation.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _sync_draft(output, metadata_file, model_file, mesh_report, package_file,
+                           source, creator_name, token, session)
+
+
+def _sync_draft(output, metadata_file, model_file, mesh_report, package_file, source, creator_name, token, session):
+    from hdm.package import DESCRIPTOR
+
     metadata_path = source_file(metadata_file)
     if metadata_path.stat().st_size > 65536:
         raise ValueError("The metadata input exceeds 64 KiB.")
@@ -123,7 +165,7 @@ def create_sandbox_draft(*, metadata_file, model_file, mesh_report, package_file
                 "access_right": "restricted", "access_conditions": "Unpublished WebHDP-Link Sandbox validation draft; not a scientific publication.",
                 "keywords": ["webhdp-link", "sandbox-validation"]}
     paths = [source_file(item) for item in (source, model_file, mesh_report, metadata_file, package_file)]
-    if len({item.name for item in paths}) != len(paths):
+    if DESCRIPTOR in {item.name for item in paths} or len({item.name for item in paths}) != len(paths):
         raise ValueError("Draft input files must have distinct names.")
     inventory = [{"name": item.name, "size": item.stat().st_size, "sha256": checksum(item), "md5": checksum(item, "md5")} for item in paths]
     fingerprint = hashlib.sha256(json.dumps({"metadata": metadata, "files": inventory}, sort_keys=True).encode()).hexdigest()
@@ -138,7 +180,7 @@ def create_sandbox_draft(*, metadata_file, model_file, mesh_report, package_file
         created = client.request("POST", API, expected={201}, json={"metadata": metadata}).json()
         identity = draft_id(created)
         bucket = sandbox_bucket((created.get("links") or {}).get("bucket"))
-        state.update(phase="created", deposition_id=identity, bucket=bucket)
+        state.update(phase="created", deposition_id=identity, bucket=bucket, manifest_date=date.today().isoformat())
         save_json(checkpoint, state)
     elif not state.get("deposition_id"):
         raise RuntimeError("A previous draft-creation request has no confirmed identity. Operator reconciliation is required; automatic creation is disabled.")
@@ -149,8 +191,13 @@ def create_sandbox_draft(*, metadata_file, model_file, mesh_report, package_file
     current = client.draft(identity)
     if sandbox_bucket((current.get("links") or {}).get("bucket")) != bucket:
         raise RuntimeError("The draft bucket changed unexpectedly.")
+    path, descriptor = model_manifest(paths, output, metadata, identity, state["manifest_date"])
+    paths.append(path)
+    inventory.append({"name": path.name, "size": path.stat().st_size, "sha256": descriptor["sha256"],
+                      "md5": checksum(path, "md5")})
     existing = {item.get("filename"): item for item in current.get("files", [])}
-    if set(existing) - {item["name"] for item in inventory}:
+    if (not isinstance(current.get("files"), list) or len(existing) != len(current["files"])
+            or set(existing) - {item["name"] for item in inventory}):
         raise RuntimeError("The saved draft contains unexpected files; operator review is required.")
     for path, info in zip(paths, inventory):
         url = bucket + "/" + quote(info["name"], safe="")
@@ -176,11 +223,11 @@ def create_sandbox_draft(*, metadata_file, model_file, mesh_report, package_file
             response.close()
         if size != info["size"] or sha.hexdigest() != info["sha256"]:
             raise RuntimeError("Downloaded sandbox bytes failed SHA-256 verification.")
-        state.update(phase="uploading", verified_files=[*state.get("verified_files", []), info["name"]])
+        state.update(phase="uploading", verified_files=list(dict.fromkeys([*state.get("verified_files", []), info["name"]])))
         save_json(checkpoint, state)
     final = client.draft(identity)
     remote_files = {item.get("filename"): item for item in final.get("files", [])}
-    if set(remote_files) != {item["name"] for item in inventory}:
+    if len(remote_files) != len(final.get("files", [])) or set(remote_files) != {item["name"] for item in inventory}:
         raise RuntimeError("The final sandbox draft does not contain exactly the requested files.")
     for info in inventory:
         remote = remote_files[info["name"]]
@@ -189,7 +236,7 @@ def create_sandbox_draft(*, metadata_file, model_file, mesh_report, package_file
     receipt = {"schema_version": "1.0", "operation": "zenodo-sandbox-draft", "environment": "sandbox",
                "deposition_id": identity, "draft_url": SANDBOX + f"/uploads/{identity}", "submitted": False,
                "state": final["state"], "publication_status": "unpublished_draft", "publication_attempted": False,
-               "title": metadata["title"], "creators": metadata["creators"], "files": inventory,
+               "title": metadata["title"], "creators": metadata["creators"], "files": inventory, "hdm": descriptor,
                "verification": "Every uploaded file was downloaded from Zenodo Sandbox and matched its local size and SHA-256.",
                "scope": "Sandbox-only unpublished draft. No production repository call or publication operation is implemented."}
     save_json(output / "zenodo-sandbox-receipt.json", receipt)

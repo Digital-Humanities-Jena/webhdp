@@ -64,6 +64,10 @@
         </div>
       </section>
 
+      <div class="mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8">
+        <DepositManifestPanel :source-key="manifestKey" :load-manifest="loadManifest" />
+      </div>
+
       <section class="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div v-if="plainDescription" class="border border-slate-200 bg-white p-5">
@@ -85,8 +89,9 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import DepositManifestPanel from '@/components/deposits/DepositManifestPanel.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import publicRecordService, { publicOembedUrl } from '@/services/publicRecord.service.js'
 import PublicRecordPreview from '@/views/public/PublicRecordPreview.vue'
@@ -97,9 +102,12 @@ const loading = ref(true)
 const error = ref('')
 const record = ref(null)
 let discoveryLink = null
+let editionRequest = 0
 
 const creatorLabel = computed(() => (record.value?.creators || []).join(', '))
 const plainDescription = computed(() => stripHtml(record.value?.description || ''))
+const manifestKey = computed(() => `${route.params.environment}/${route.params.zenodoRecordId}`)
+const loadManifest = (params, signal) => publicRecordService.getManifest(route.params.environment, route.params.zenodoRecordId, params, signal)
 
 function stripHtml(value) {
   if (typeof document === 'undefined') return String(value || '').replace(/<[^>]+>/g, ' ').trim()
@@ -118,9 +126,16 @@ function setDiscoveryLink(oembedUrl) {
   document.head.appendChild(discoveryLink)
 }
 
-onMounted(async () => {
+watch(manifestKey, async () => {
+  const request = ++editionRequest
+  discoveryLink?.remove()
+  discoveryLink = null
+  loading.value = true
+  error.value = ''
+  record.value = null
   try {
     const response = await publicRecordService.getRecord(route.params.environment, route.params.zenodoRecordId)
+    if (request !== editionRequest) return
     record.value = response.data
     const currentUrl = window.location.href
     const discoveredUrl = publicOembedUrl(currentUrl)
@@ -130,13 +145,14 @@ onMounted(async () => {
       document.title = `${record.value.title} | WebHDP`
     }
   } catch (err) {
-    error.value = err.response?.data?.error?.message || err.response?.data?.error || err.message || 'The public record could not be loaded.'
+    if (request === editionRequest) error.value = err.response?.data?.error?.message || err.response?.data?.error || err.message || 'The public record could not be loaded.'
   } finally {
-    loading.value = false
+    if (request === editionRequest) loading.value = false
   }
-})
+}, { immediate: true })
 
 onBeforeUnmount(() => {
+  editionRequest++
   discoveryLink?.remove()
   discoveryLink = null
 })

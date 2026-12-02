@@ -10,7 +10,7 @@ from scripts import verify_webhdp_link_sandbox as verifier
 
 
 TOKEN = "sandbox-private-test-key"
-CONTENTS = {name: (name + "-verified-bytes").encode() for name in ["source.obj", "normalized.glb", "mesh-report.json", "zenodo-metadata.json", "model-package.zip"]}
+CONTENTS = {name: (name + "-verified-bytes").encode() for name in ["ro-crate-metadata.json", "source.obj", "normalized.glb", "mesh-report.json", "zenodo-metadata.json", "model-package.zip"]}
 
 
 def receipt():
@@ -62,8 +62,8 @@ class Transport:
 def test_get_only_verification_streams_every_file_and_rechecks_unsubmitted_state():
     transport = Transport()
     proof = verifier.verify(receipt(), TOKEN, session=transport)
-    assert proof["success"] is True and proof["submitted"] is False and proof["file_count"] == 5
-    assert transport.reads == 2 and len(transport.calls) == 7
+    assert proof["success"] is True and proof["submitted"] is False and proof["file_count"] == 6
+    assert transport.reads == 2 and len(transport.calls) == 8
     assert all(response.closed for response in transport.responses)
     assert all(method == "GET" and url.startswith(verifier.SANDBOX + "/api/") and "publish" not in url for method, url, _ in transport.calls)
     assert all(item["sha256"] == hashlib.sha256(CONTENTS[item["name"]]).hexdigest() for item in proof["files"])

@@ -169,6 +169,14 @@
                 <p v-if="isBatchExecutionEnvironmentLocked" class="mt-3 text-sm text-gray-600">This batch uses the destination chosen at upload, where its existing records were checked.</p>
               </fieldset>
 
+              <DepositLayoutControl
+                v-if="workflowStore.sessionId && !recoveryPlan"
+                :session-id="workflowStore.sessionId"
+                :files="workflowStore.selectedFiles"
+                :disabled="submitting || processing || Boolean(pendingRun)"
+                @state="depositLayoutState = $event"
+              />
+
               <div
                 v-if="hpcComponentKeys.length > 0"
                 class="p-4 rounded-lg border"
@@ -278,9 +286,10 @@
           <section class="mt-6 rounded-lg border border-slate-200 bg-slate-50 p-4" aria-labelledby="readiness-title" data-testid="submission-readiness" :aria-busy="readinessBusy">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 id="readiness-title" class="text-sm font-medium text-gray-900">Submission readiness</h3>
-              <button type="button" class="min-h-11 text-sm text-indigo-700 underline disabled:opacity-50" :disabled="loadingPipeline || !pipelineConfig || readinessBusy || submitting" @click="checkReadiness">Check again</button>
+              <button type="button" class="min-h-11 text-sm text-indigo-700 underline disabled:opacity-50" :disabled="loadingPipeline || !pipelineConfig || readinessBusy || submitting || depositLayoutUnsaved" @click="checkReadiness">Check again</button>
             </div>
             <p class="text-sm text-slate-700" role="status" aria-live="polite">{{ readinessBusy ? readinessProgress ? `Checked ${readinessProgress.checked} of ${readinessProgress.total} selected sources…` : 'Checking selected sources and saved settings…' : readinessResult?.ready ? `Local checks passed for ${readinessResult.selected_count} selected source${readinessResult.selected_count === 1 ? '' : 's'}.` : readinessResult?.blockers?.length ? 'Resolve the items below before processing.' : 'Readiness is unverified. Use Check again before processing.' }}</p>
+            <p v-if="depositLayoutUnsaved" class="mt-2 text-sm text-amber-800" role="status">Save or discard the changes to the deposit layout before checking readiness.</p>
             <ul v-if="readinessResult?.blockers?.length" class="mt-3 space-y-2 text-sm text-rose-800">
               <li v-for="(item, index) in readinessResult.blockers" :key="index" class="break-words">
                 <span v-if="item.source" class="font-medium break-all">{{ item.source }}: </span><span v-if="item.step">{{ item.step }} — </span>{{ item.message }}
@@ -320,7 +329,7 @@
             </button>
             <button
               @click="handleSubmit"
-              :disabled="loadingPipeline || submitting || readinessBusy || !readinessResult?.ready || Boolean(batchResolutionBlockedReason)"
+              :disabled="loadingPipeline || submitting || readinessBusy || !readinessResult?.ready || Boolean(batchResolutionBlockedReason) || depositLayoutUnsaved"
               data-testid="submit-confirm"
               class="px-6 py-2 bg-indigo-600 text-white rounded-md hover:bg-indigo-700 disabled:opacity-50 transition-colors shadow-sm"
             >
@@ -361,8 +370,16 @@
                 <dt class="text-indigo-700 font-medium">Current File</dt>
                 <dd class="text-gray-900 font-medium ml-4 min-w-0 break-all">{{ processingFileName || 'Waiting...' }}</dd>
               </div>
+              <div v-if="processingProgress.group_title" class="flex justify-between">
+                <dt class="text-indigo-700 font-medium">Deposit group</dt>
+                <dd class="ml-4 min-w-0 break-all text-gray-900">{{ processingProgress.group_title }}</dd>
+              </div>
+              <div v-if="processingProgress.entity_key" class="flex justify-between">
+                <dt class="text-indigo-700 font-medium">Entity identifier</dt>
+                <dd class="ml-4 min-w-0 break-all text-gray-900">{{ processingProgress.entity_key }}</dd>
+              </div>
               <div v-if="processingCounter" class="flex justify-between">
-                <dt class="text-indigo-700 font-medium">Progress</dt>
+                <dt class="text-indigo-700 font-medium">Entity progress</dt>
                 <dd class="text-gray-900">{{ processingCounter }}</dd>
               </div>
               <div class="flex justify-between">
@@ -370,7 +387,7 @@
                 <dd class="text-gray-900">{{ formattedCurrentStage }}</dd>
               </div>
               <div v-if="zenodoDraftRecordId" class="flex justify-between">
-                <dt class="text-indigo-700 font-medium">Zenodo Record ID</dt>
+                <dt class="text-indigo-700 font-medium">Zenodo deposit ID</dt>
                 <dd class="text-gray-900 font-mono">{{ zenodoDraftRecordId }}</dd>
               </div>
             </dl>
@@ -536,6 +553,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import PipelineGpuStatus from '@/components/hpc/PipelineGpuStatus.vue'
 import ReservedGpuAccess from '@/components/hpc/ReservedGpuAccess.vue'
 import SubmissionOutcomes from '@/components/workflow/SubmissionOutcomes.vue'
+import DepositLayoutControl from '@/components/deposits/DepositLayoutControl.vue'
 import { isPermanentProgressError, progressRetryDelay } from '@/utils/progressMonitoring'
 import { useRoute, useRouter } from 'vue-router'
 import { useWorkflowStore } from '@/stores/workflow'
@@ -692,6 +710,8 @@ const componentRuntimeStatus = ref({})
 const pipelineConfig = ref(null)
 const pipelineVersion = ref(null)
 const loadingPipeline = ref(true)
+const depositLayoutState = ref(null)
+const depositLayoutUnsaved = computed(() => !recoveryPlan.value && Boolean(depositLayoutState.value?.dirty || depositLayoutState.value?.saving))
 const readinessResult = ref(null)
 const readinessError = ref('')
 const readinessBusy = ref(false)
@@ -709,6 +729,7 @@ const readinessInputs = computed(() => JSON.stringify({
   batchMode: workflowStore.isBatchMode, lod: workflowStore.lodMinimumViablePrefs,
   sandbox: effectiveExecutionEnvironmentIsSandbox.value, abort: abortOnCriticalError.value,
   recovery: recoveryPlan.value?.run_id,
+  depositLayout: recoveryPlan.value ? null : depositLayoutState.value,
 }))
 
 async function prepareSubmissionRequest() {
@@ -737,6 +758,7 @@ async function prepareSubmissionRequest() {
 }
 
 async function checkReadiness() {
+  if (depositLayoutUnsaved.value) return null
   readinessController?.abort()
   const controller = new AbortController()
   readinessController = controller
@@ -1605,7 +1627,7 @@ watch(readinessInputs, () => {
   readinessResult.value = null
   readinessBusy.value = false
   clearTimeout(readinessTimer)
-  if (!loadingPipeline.value && !processing.value && !success.value && !pendingRun.value) {
+  if (!loadingPipeline.value && !processing.value && !success.value && !pendingRun.value && !depositLayoutUnsaved.value) {
     readinessTimer = setTimeout(checkReadiness, 250)
   }
 })

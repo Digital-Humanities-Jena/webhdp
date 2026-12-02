@@ -447,6 +447,7 @@
                         <td class="px-3 py-2 text-sm text-slate-700">
                           <p class="font-medium text-slate-900">Session {{ record.session_id }} · Local {{ record.local_record_id }}</p>
                           <p class="mt-1 text-xs text-slate-500">{{ record.record_title || 'Untitled record' }}</p>
+                          <p v-if="record.entity_key" class="mt-1 break-all text-xs text-slate-600">Entity {{ record.entity_key }}</p>
                           <p v-if="record.concept_rec_id" class="mt-1 text-xs text-slate-500">concept {{ record.concept_rec_id }}</p>
                         </td>
                         <td class="px-3 py-2 text-xs text-slate-600">

@@ -237,7 +237,7 @@ def test_tutorial_runs_real_sample_privately_and_can_be_replayed(tmp_path, monke
     result = client.get(f"{url}/{job['id']}", headers=own).get_json()["data"]["job"]
     assert result["status"] == "completed" and result["run_mode"] == "practice" and "draft" not in result
     assert {repair["kind"] for repair in result["repairs"]} == {"relinked", "material_fallback"}
-    assert {file["name"] for file in result["files"]} == {"model.glb", "preview.png", "metadata.json", "metadata.csv"}
+    assert {file["name"] for file in result["files"]} == {"model.glb", "preview.png", "metadata.json", "metadata.csv", "ro-crate-metadata.json"}
 
     with app.app_context():
         resumed = {"Authorization": "Bearer " + create_access_token(identity=str(learner_id))}

@@ -16,6 +16,14 @@ def _path(session, value):
     return path
 
 
+def _saved_step(row, step):
+    for record in journal(row.pipeline_run).values():
+        state = record.get("state") or {}
+        if state.get("record_id") == row.record_id and state.get("file_path") == row.record_path:
+            return record.get("steps", {}).get(step.step_key, {})
+    return {}
+
+
 def detail_sets(session, record_id, *, step_run_id=None):
     rows = StepRun.query.join(PipelineRun).join(PipelineStep, StepRun.pipeline_step_id == PipelineStep.id).filter(
         PipelineRun.session_id == session.id, StepRun.record_id == record_id,
@@ -32,7 +40,7 @@ def detail_sets(session, record_id, *, step_run_id=None):
             if report_path.stat().st_size > 4 * 1024 * 1024:
                 raise ValueError('The detail report exceeds the review size limit.')
             step = db.session.get(PipelineStep, row.pipeline_step_id)
-            saved = journal(row.pipeline_run).get(str(record_id), {}).get('steps', {}).get(step.step_key, {})
+            saved = _saved_step(row, step)
             expected = saved.get('files', {}).get(str(report_path))
             if not expected or checked_file(report_path, session.session_dir) != expected:
                 raise ValueError('The detail report changed after processing. Generate it again before reviewing outputs.')
@@ -75,7 +83,7 @@ def verified_model(session, record_id, step_run_id, level):
         raise ResourceNotFoundError('Detail level not found')
     row = db.session.get(StepRun, step_run_id)
     step = db.session.get(PipelineStep, row.pipeline_step_id)
-    saved = journal(row.pipeline_run)[str(record_id)]['steps'][step.step_key]
+    saved = _saved_step(row, step)
     path = next(path for path, info in saved['inputs'].items() if info['sha256'] == model['sha256']) if level == 'source' else json.loads(row.result_json)['outputs']['lod_' + level]
     try:
         actual = checked_file(path, session.session_dir)

@@ -11,7 +11,9 @@ from test_hdpc_zenodo_service import _create_hdpc_with_source, _DummyResponse
 
 
 @pytest.fixture
-def remote_record(tmp_path):
+def remote_record(tmp_path, monkeypatch):
+    # Model a legacy draft with no files. Managed draft fixity is exercised separately.
+    monkeypatch.setenv("WEBHDP_HDM_ENABLED", "false")
     path = str(tmp_path / 'project.hdpc')
     _create_hdpc_with_source(path, str(tmp_path))
     metadata = {'title': 'Museum object', 'description': 'A description', 'creators': [{'name': 'Museum'}]}

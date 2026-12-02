@@ -3305,97 +3305,7 @@ while true; do sleep 120; done
         return real_path, attrs.size or 0
 
     def _render_zenodo_upload_script(self) -> str:
-        return r'''#!/usr/bin/env python3
-import json
-import os
-import sys
-import urllib.parse
-
-try:
-    import requests
-except Exception as exc:
-    raise RuntimeError(f"Python requests package is required for Zenodo upload: {exc}") from exc
-
-
-def main():
-    payload = json.load(sys.stdin)
-    token = payload["access_token"]
-    api_base = payload["api_base"].rstrip("/")
-    environment = payload.get("environment") or "sandbox"
-    session = requests.Session()
-    session.trust_env = False
-    session.headers["Authorization"] = f"Bearer {token}"
-    deposition = {}
-    deposition_id = payload.get("deposition_id")
-
-    if deposition_id:
-        response = session.get(
-            f"{api_base}/api/deposit/depositions/{deposition_id}",
-            allow_redirects=False,
-            timeout=60,
-        )
-        if not 200 <= response.status_code < 300:
-            raise RuntimeError("Zenodo rejected the draft lookup")
-        deposition = response.json()
-        bucket_url = (deposition.get("links") or {}).get("bucket")
-        deposition_id = str(deposition.get("id") or deposition_id)
-    else:
-        response = session.post(
-            f"{api_base}/api/deposit/depositions",
-            allow_redirects=False,
-            json={"metadata": payload.get("metadata") or {}},
-            timeout=60,
-        )
-        if not 200 <= response.status_code < 300:
-            raise RuntimeError("Zenodo rejected the draft creation")
-        deposition = response.json()
-        deposition_id = str(deposition.get("id") or "")
-        bucket_url = (deposition.get("links") or {}).get("bucket")
-
-    bucket = urllib.parse.urlsplit(bucket_url or "")
-    expected_host = urllib.parse.urlsplit(api_base).netloc
-    if (bucket.scheme != "https" or bucket.netloc != expected_host or bucket.query or bucket.fragment
-            or not bucket.path.startswith("/api/files/")):
-        raise RuntimeError("Zenodo did not return an approved draft bucket URL")
-
-    uploaded = []
-    for item in payload.get("files") or []:
-        remote_path = item["remote_path"]
-        filename = item["name"]
-        size_bytes = os.path.getsize(remote_path)
-        upload_url = bucket_url.rstrip("/") + "/" + urllib.parse.quote(filename, safe="")
-        with open(remote_path, "rb") as file_handle:
-            response = session.put(upload_url, allow_redirects=False, data=file_handle, timeout=7200)
-        if not 200 <= response.status_code < 300:
-            raise RuntimeError("Zenodo rejected an artifact upload")
-        uploaded.append(
-            {
-                "name": filename,
-                "remote_path": remote_path,
-                "size_bytes": size_bytes,
-                "response": {"status": response.status_code},
-            }
-        )
-
-    result = {
-        "success": True,
-        "environment": environment,
-        "deposition_id": str(deposition_id or ""),
-        "bucket_url": bucket_url,
-        "uploaded_files": uploaded,
-        "publish_requested": False,
-    }
-    print(json.dumps(result, sort_keys=True))
-    return 0
-
-
-if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception:
-        print(json.dumps({"success": False, "error": "Zenodo draft upload could not be completed"}))
-        raise SystemExit(1)
-'''
+        return Path(__file__).with_name("zenodo_draft_job.py").read_text(encoding="utf-8")
 
     async def upload_webhdp_zenodo_draft(
         self,
@@ -3447,6 +3357,7 @@ if __name__ == "__main__":
             raise HTTPException(status_code=500, detail=f"Could not validate Zenodo upload files: {exc}") from exc
 
         upload_payload = {
+            "workspace": str(PurePosixPath(session.remote_output_dir).parent),
             "environment": request.environment,
             "api_base": self._zenodo_api_base(request.environment),
             "access_token": request.access_token,
@@ -3457,7 +3368,8 @@ if __name__ == "__main__":
 
         # srun forwards stdin to the single task. The bearer token never needs
         # to enter the remote filesystem, process argv, environment, or logs.
-        inner_cmd = f'python3 -c {shlex.quote(self._render_zenodo_upload_script())}'
+        python = os.environ.get('WEBHDP_HDM_REMOTE_PYTHON', 'python3')
+        inner_cmd = f'{shlex.quote(python)} -c {shlex.quote(self._render_zenodo_upload_script())}'
         stdout, _, exit_code = await self._run_in_webhdp_allocation(
             session, inner_cmd, timeout=7200, stdin=json.dumps(upload_payload, sort_keys=True),
         )
@@ -3501,6 +3413,7 @@ if __name__ == "__main__":
                 if isinstance(item, dict)
             ],
             publish_requested=False,
+            hdm=parsed.get("hdm"),
             error=parsed.get("error"),
         )
 

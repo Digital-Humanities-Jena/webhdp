@@ -718,3 +718,43 @@ def test_analyze_candidate_record_resolution_recommends_repair_version_for_missi
 
     assert result["recommended_action"] == "create_version"
     assert "repair_missing_uploaded_assets" in result["reason_codes"]
+
+
+def test_grouped_deposit_checks_nonprimary_members_and_counts_record_once():
+    anchor = {
+        "entity_key": "catalogue:A", "source_file_path": "/session/campaign/a.glb",
+        "source_file_name": "a.glb", "normalized_source_file_path": "campaign/a.glb",
+    }
+    companion = {
+        "entity_key": "catalogue:B", "source_file_path": "/session/campaign/b.glb",
+        "source_file_name": "b.glb", "normalized_source_file_path": "campaign/b.glb",
+    }
+    grouped = {
+        **anchor, "grouped_sources": [anchor, companion], "dataset_key": "Campaign",
+        "dataset_key_lower": "campaign", "record_title": "Grouped deposit",
+        "record_status": "published", "is_sandbox": True,
+        "concept_rec_id": "199", "session_id": 31, "local_record_id": 7,
+    }
+    other_lineage = {
+        **companion, "dataset_key": "Campaign", "dataset_key_lower": "campaign",
+        "record_status": "published", "is_sandbox": True,
+        "concept_rec_id": "250", "session_id": 32, "local_record_id": 3,
+    }
+    summary = service.build_dataset_summary("Campaign", [grouped])
+    assert summary["record_count"] == 1
+    assert summary["source_path_count"] == summary["published_source_path_count"] == 2
+
+    records = [grouped, other_lineage]
+    duplicates = service.build_duplicate_groups("Campaign", records)
+    assert len(duplicates) == 1
+    assert duplicates[0]["normalized_source_file_path"] == "campaign/b.glb"
+    assert duplicates[0]["published_record_count"] == 2
+    assert duplicates[0]["records"][0]["entity_key"] == "catalogue:B"
+
+    with pytest.raises(service.DatasetIntegrityConflictError) as err:
+        service.ensure_record_operation_allowed(
+            SimpleNamespace(id=31), local_record_id=7,
+            inventory=service.RecordInventorySnapshot(records),
+        )
+    assert err.value.details["candidate_entity_key"] == "catalogue:B"
+    assert err.value.details["matched_records"][0]["local_record_id"] == 3

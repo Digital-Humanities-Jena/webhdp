@@ -15,6 +15,11 @@ export function publicOembedUrl(pageUrl) {
 }
 
 export default {
+  getManifest(environment, zenodoRecordId, params, signal) {
+    return publicApi
+      .get(`/public/records/${encodeURIComponent(environment)}/${encodeURIComponent(zenodoRecordId)}/manifest`, { params, signal })
+      .then((response) => response.data)
+  },
   getRecord(environment, zenodoRecordId) {
     return publicApi
       .get(`/public/records/${encodeURIComponent(environment)}/${encodeURIComponent(zenodoRecordId)}`)

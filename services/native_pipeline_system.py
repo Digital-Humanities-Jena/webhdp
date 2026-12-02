@@ -3733,10 +3733,15 @@ class NativePipelineSystemService:
         record_resolution_by_record_id = execution_context.get("record_resolution_by_record_id") or {}
         for index, (record_id, file_path, file_zenodo_metadata) in enumerate(record_info_list, start=1):
             filename = os.path.basename(file_path)
-            specific_output_dir = os.path.join(outputs_dir, f"record-{record_id}", os.path.splitext(filename)[0])
+            identity = (execution_context.get("memberships") or {}).get((int(record_id), file_path), {})
+            stem = os.path.splitext(filename)[0]
+            if identity.get("deposit_layout") == "grouped":
+                stem = "entity-" + hashlib.sha256(identity["entity_key"].encode()).hexdigest()[:20]
+            specific_output_dir = os.path.join(outputs_dir, f"record-{record_id}", stem)
             os.makedirs(specific_output_dir, exist_ok=True)
             record_contexts.append(
                 {
+                    **identity,
                     "record_id": record_id,
                     "file_path": file_path,
                     "filename": filename,
@@ -3749,6 +3754,7 @@ class NativePipelineSystemService:
                     },
                     "specific_output_dir": specific_output_dir,
                     "record_status": {
+                        **identity,
                         "record_id": record_id,
                         "file_path": file_path,
                         "render": {"success": False, "status": "skipped"},
@@ -3801,14 +3807,46 @@ class NativePipelineSystemService:
                 finally:
                     checkpoints.persist(pipeline_run, pending, step['id'])
                 continue
+            component_key = step.get("component_ref") or step["id"]
+            group_remote = component_key in {"zenodo_draft", "zenodo_upload"}
+            prior_group = {}
+            groups = {}
+            if group_remote:
+                for item in pending:
+                    if item.get("deposit_layout") == "grouped":
+                        groups.setdefault(item["record_id"], []).append(item)
             for record_context in pending:
                 try:
+                    record_id = record_context["record_id"]
+                    members = groups.get(record_id)
+                    if members:
+                        if record_id in prior_group:
+                            representative = prior_group[record_id]
+                            source = representative["record_status"]
+                            status = record_context["record_status"]
+                            status["zenodo"] = copy.deepcopy(source["zenodo"])
+                            if source.get("error"):
+                                status.setdefault("error", source["error"])
+                            if step["id"] in source["step_results"]:
+                                status["step_results"][step["id"]] = copy.deepcopy(source["step_results"][step["id"]])
+                            record_context["step_outputs"][step["id"]] = copy.deepcopy(representative["step_outputs"].get(step["id"], {}))
+                            record_context["current_zenodo_draft_record_id"] = representative["current_zenodo_draft_record_id"]
+                            record_context["draft_result"] = copy.deepcopy(representative["draft_result"])
+                            continue
+                        prior_group[record_id] = record_context
+                        triggers = [self._resolve_step_trigger(step, member) for member in members]
+                        policies = [(t["action"], t.get("parameter_overrides") or {}) for t in triggers]
+                        if any(p != policies[0] for p in policies):
+                            raise FileProcessingError("All members of a deposit must agree on its Zenodo step and parameters.")
+                        if any(member["record_status"].get("error") for member in members):
+                            raise FileProcessingError("A member failed processing. Resolve the group before running its Zenodo step.")
                     trigger_resolution = self._resolve_step_trigger(step, record_context)
                     if trigger_resolution["action"] != "run":
                         self._mark_step_skipped(step, record_context, matched_rule_id=trigger_resolution.get("matched_rule_id"))
                         continue
                     legacy._emit_progress(progress_callback, {
                         "current_stage": "processing_component", "step_id": step["id"],
+                        **{k: record_context[k] for k in ("entity_key", "group_key", "group_title", "deposit_layout") if k in record_context},
                         "status_message": f"{step.get('name') or step['id']}: {record_context['filename']}",
                         "current_file_name": record_context["filename"],
                         "current_index": record_context["index"], "total_files": total_records,
@@ -3838,6 +3876,7 @@ class NativePipelineSystemService:
                 progress_callback,
                 {
                     "current_stage": "record_completed",
+                    **{k: record_context[k] for k in ("entity_key", "group_key", "group_title", "deposit_layout") if k in record_context},
                     "status_message": f"Finished {filename}",
                     "current_file_name": filename,
                     "current_index": record_context["index"],
@@ -4055,6 +4094,9 @@ class NativePipelineSystemService:
             }
             bucket_signature_inputs, file_inputs, source_files = self._prepare_batch_input_state(input_definitions, resolved_inputs)
             bucket_key = _hash_payload({"inputs": bucket_signature_inputs, "parameters": effective_parameters})
+            if component_key == "fast_renderer" and record_context.get("deposit_layout") == "grouped":
+                # Renderers may return paths based only on the source basename.
+                bucket_key += ":" + hashlib.sha256(record_context["entity_key"].encode()).hexdigest()
             bucket = buckets.setdefault(
                 bucket_key,
                 {
@@ -4136,7 +4178,9 @@ class NativePipelineSystemService:
             request = AdapterExecutionRequest(
                 step_id=step["id"],
                 profile={**self._profile_payload(profile, component_key=component_key), "adapter": adapter_name, "version": component_version.version},
-                workdir=execution_context["outputs_dir"],
+                workdir=(os.path.join(bucket["records"][0]["specific_output_dir"], "render") if
+                         component_key == "fast_renderer" and bucket["records"][0].get("deposit_layout") == "grouped"
+                         else execution_context["outputs_dir"]),
                 inputs=request_inputs,
                 parameters=_deepcopy(bucket["parameters"]),
                 metadata={
@@ -4194,6 +4238,7 @@ class NativePipelineSystemService:
                             [str(path) for path in discovered_outputs if str(path).strip()],
                             "render",
                             "fast_renderer",
+                            entity_key=record_context.get("entity_key"),
                         )
                         record_context["generated_files"].extend(
                             [path for path in discovered_outputs if path not in record_context["generated_files"]]
@@ -4315,7 +4360,7 @@ class NativePipelineSystemService:
             )
             if result.get("success") and component_key in {"mesh_optimizer", "georeferencer", "fast_renderer"}:
                 self._register_record_files(execution_context, record_context["record_id"],
-                                            materialized_paths, component_key, component_key)
+                                            materialized_paths, component_key, component_key, entity_key=record_context.get("entity_key"))
                 record_context["generated_files"].extend(
                     path for path in materialized_paths if path not in record_context["generated_files"])
                 if component_key == "fast_renderer":
@@ -4336,6 +4381,7 @@ class NativePipelineSystemService:
                         [usdz_path],
                         "any_to_usdz",
                         "converter",
+                        entity_key=record_context.get("entity_key"),
                     )
                     if usdz_path not in record_context["generated_files"]:
                         record_context["generated_files"].append(usdz_path)
@@ -4346,6 +4392,7 @@ class NativePipelineSystemService:
                         materialized_paths,
                         "any_to_usdz",
                         "converter",
+                        entity_key=record_context.get("entity_key"),
                     )
                     for path in materialized_paths:
                         if path not in record_context["generated_files"]:
@@ -4428,9 +4475,10 @@ class NativePipelineSystemService:
             record_id = record_context.get("record_id")
             if not hdpc_path or not record_id:
                 return []
+            scope = {"entity_key": record_context["entity_key"]} if record_context.get("deposit_layout") == "grouped" else {}
             # Only this record's original bundle; never another record's images
             # or generated artifacts from an earlier execution.
-            return sorted({item["absolute_path"] for item in read_hdpc_record_inputs(hdpc_path, int(record_id))
+            return sorted({item["absolute_path"] for item in read_hdpc_record_inputs(hdpc_path, int(record_id), **scope)
                            if item.get("absolute_path") and os.path.isfile(item["absolute_path"])})
         if binding_type == "pipeline_source_files":
             bucket_source_files = execution_context.get("bucket_source_files")
@@ -4781,6 +4829,7 @@ class NativePipelineSystemService:
         pipeline_name: str,
         step_name: str,
         validation_reports: Optional[Dict[str, Any]] = None,
+        entity_key: Optional[str] = None,
     ) -> None:
         if not file_paths:
             return
@@ -4795,6 +4844,7 @@ class NativePipelineSystemService:
                 pipeline_name=pipeline_name,
                 step_name=step_name,
                 validation_reports=validation_reports,
+                **({"entity_key": entity_key} if entity_key is not None else {}),
             )
             if not result.get("success") or result.get("errors_count"):
                 raise FileProcessingError("Could not register all generated artifacts")
@@ -5213,6 +5263,7 @@ class NativePipelineSystemService:
                     [usdz_path],
                     "any_to_usdz",
                     "converter",
+                    entity_key=record_context.get("entity_key"),
                 )
                 legacy._append_unique_paths(record_context["generated_files"], [usdz_path])
                 return {
@@ -5435,21 +5486,43 @@ class NativePipelineSystemService:
         zenodo_resp = record_context["draft_result"].get("zenodo_response", record_context["draft_result"])
         main_file_key = record_context["file_zenodo_metadata"].get("edm_main_file_key") or record_context["filename"]
         from services.hdpc_local_service import read_hdpc_record_files
-        record_files = read_hdpc_record_files(execution_context["hdpc_path"], record_context["record_id"])
-        allowed_file_keys = {item.get('filename') or os.path.basename(item.get('absolute_path') or '') for item in record_files}
-        allowed_file_keys.add(record_context["filename"])
-        if main_file_key not in allowed_file_keys:
-            raise FileProcessingError('The selected main file does not belong to this record. Select a file from this record and retry.')
-        additional_files_for_lod = [
-            {"key": os.path.basename(path), "size": os.path.getsize(path)}
-            for path in record_context["generated_files"]
-            if os.path.exists(path)
-        ]
-        rendered_thumbnail_filenames = [
-            os.path.basename(path)
-            for path in record_context["generated_files"]
-            if os.path.splitext(path)[1].lower() in legacy.RENDERED_THUMBNAIL_EXTENSIONS
-        ]
+        entity_key = record_context.get("entity_key") if record_context.get("deposit_layout") == "grouped" else None
+        if entity_key:
+            from services.lod_artifact_service import entity_files
+            record_files = entity_files(execution_context["hdpc_path"], record_context["record_id"], entity_key)
+            selected = record_context["file_zenodo_metadata"].get("edm_main_file_key")
+            if selected:
+                matches = [f for f in record_files if f["deposit_key"] == selected]
+                if not matches:
+                    matches = [f for f in record_files if f["filename"] == selected]
+            else:
+                matches = [f for f in record_files if f["file_purpose"] == "main"]
+                if not matches:
+                    matches = [f for f in record_files if f["file_purpose"] == "source_bundle"]
+            if len(matches) != 1:
+                raise FileProcessingError("Select exactly one main file belonging to this entity.")
+            main_file_key = matches[0]["deposit_key"]
+            member_payload = [{"key": f["deposit_key"], "size": f["size_bytes"] or 0} for f in record_files]
+            additional_files_for_lod = []
+            generated_paths = set(record_context["generated_files"])
+            rendered_thumbnail_filenames = [f["deposit_key"] for f in record_files if f["absolute_path"] in generated_paths
+                                            and os.path.splitext(f["filename"])[1].lower() in legacy.RENDERED_THUMBNAIL_EXTENSIONS]
+        else:
+            record_files = read_hdpc_record_files(execution_context["hdpc_path"], record_context["record_id"])
+            allowed_file_keys = {item.get('filename') or os.path.basename(item.get('absolute_path') or '') for item in record_files}
+            allowed_file_keys.add(record_context["filename"])
+            if main_file_key not in allowed_file_keys:
+                raise FileProcessingError('The selected main file does not belong to this record. Select a file from this record and retry.')
+            additional_files_for_lod = [
+                {"key": os.path.basename(path), "size": os.path.getsize(path)}
+                for path in record_context["generated_files"]
+                if os.path.exists(path)
+            ]
+            rendered_thumbnail_filenames = [
+                os.path.basename(path)
+                for path in record_context["generated_files"]
+                if os.path.splitext(path)[1].lower() in legacy.RENDERED_THUMBNAIL_EXTENSIONS
+            ]
         renderer_enabled = execution_context["steps_map"].get("fast_renderer", {}).get("enabled", True)
         thumbnail_mapping_active = bool(
             renderer_enabled
@@ -5513,8 +5586,13 @@ class NativePipelineSystemService:
             "allow_placeholder_thumbnail": allow_placeholder_thumbnail,
             "templates": execution_context.get("lod_templates"),
         }
+        membership = {}
+        if entity_key:
+            specification["entity_key"] = entity_key
+            specification["record"]["files"] = member_payload
+            membership["entity_key"] = entity_key
         def register(path, validation):
-            self._register_record_files(execution_context, record_context["record_id"], [path], "lod_generation", "metadata_generator", validation_reports={path: validation})
+            self._register_record_files(execution_context, record_context["record_id"], [path], "lod_generation", "metadata_generator", validation_reports={path: validation}, **membership)
         def progress(standard, index, count):
             legacy._emit_progress(progress_callback, {
                 "current_stage": "generating_lod_metadata",
@@ -5525,7 +5603,7 @@ class NativePipelineSystemService:
                 "failed_count": execution_context.get("failed_count", 0),
                 "lod_format": standard, "lod_completed": index, "lod_total": count,
             })
-        suspend_previous_artifacts(execution_context["hdpc_path"], record_context["record_id"])
+        suspend_previous_artifacts(execution_context["hdpc_path"], record_context["record_id"], **membership)
         generated_outputs, manifest = generate_artifacts(record_context["specific_output_dir"], specification, register, progress, hdpc_path=execution_context["hdpc_path"], record_id=record_context["record_id"])
         for standard, result in manifest["formats"].items():
             result = dict(result)

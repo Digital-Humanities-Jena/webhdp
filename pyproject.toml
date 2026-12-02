@@ -1,6 +1,6 @@
 [project]
 name = "webhdp"
-version = "0.1.0a5"
+version = "0.1.0a6"
 description = "WebHDP web application for preparing, validating, and publishing heritage-science datasets."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -9,6 +9,7 @@ authors = [
     { name = "Dominik Ukolov", email = "dominik.ukolov@uni-jena.de" },
 ]
 dependencies = [
+    "heritage-deposit-manifest @ https://github.com/modavis-project/heritage-deposit-manifest/releases/download/v1.0.2/heritage_deposit_manifest-1.0.2-py3-none-any.whl#sha256=d58f4227324b018934af57c93efca29ba3aa8b79e58afab58e1756aee142e9de",
     "bcrypt>=5.0.0",
     "cryptography>=50.0.0",
     "flask>=3.1.3",

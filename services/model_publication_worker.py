@@ -16,6 +16,7 @@ import requests
 
 from external_code.webhdp_link_zenodo.runner import API, SANDBOX, SandboxClient, checksum, draft_id, sandbox_bucket, save_json
 from services import model_publication_queue as queue
+from services.model_deposit_manifest import prepare_manifest
 from services.model_publication_accounts import sandbox_token
 
 _rate_limit_lock = threading.Lock()
@@ -87,7 +88,10 @@ def _open_draft(client, metadata, checkpoint):
         identity = state.get("id")
         if not identity:
             raise RuntimeError("Zenodo did not confirm a draft identity. Contact the operator before repeating this run.")
-        return client.draft(identity), state["bucket"]
+        resumed = client.draft(identity)
+        if draft_id(resumed) != identity:
+            raise RuntimeError("Sandbox returned a different draft identity.")
+        return resumed, state["bucket"]
     save_json(checkpoint, {"state": "creating"})
     created = client.request("POST", API, expected={201}, json={"metadata": metadata}).json()
     identity = draft_id(created)
@@ -101,6 +105,8 @@ def _send_assets(client, draft, bucket, destination, assets, report):
     if sandbox_bucket(draft.get("links", {}).get("bucket")) != bucket:
         raise RuntimeError("Zenodo Sandbox returned a changed draft bucket.")
     existing = {item["filename"]: item for item in draft.get("files", [])}
+    if len(existing) != len(draft.get("files", [])) or set(existing) - {item["name"] for item in assets}:
+        raise RuntimeError("The Sandbox draft contains unexpected files.")
     expected = {}
     for index, item in enumerate(assets, start=1):
         name = item["name"]
@@ -112,6 +118,7 @@ def _send_assets(client, draft, bucket, destination, assets, report):
             prior = existing[name]
             if (prior.get("filesize"), prior.get("checksum", "").removeprefix("md5:")) == expected[name]:
                 continue
+            raise RuntimeError("An existing Sandbox file differs from the reviewed asset.")
         with path.open("rb") as content:
             result = client.request("PUT", f"{bucket}/{quote(name, safe='')}", expected={200, 201},
                                     data=content).json()
@@ -120,7 +127,7 @@ def _send_assets(client, draft, bucket, destination, assets, report):
     final = client.draft(identity)
     actual = {item["filename"]: (item.get("filesize"), item.get("checksum", "").removeprefix("md5:"))
               for item in final.get("files", [])}
-    if actual != expected:
+    if len(actual) != len(final.get("files", [])) or actual != expected:
         raise RuntimeError("Zenodo Sandbox did not confirm the complete file inventory.")
     return {"id": identity, "url": f"{SANDBOX}/uploads/{identity}", "environment": "sandbox",
             "title": final.get("metadata", {}).get("title"), "files": assets}
@@ -171,15 +178,37 @@ def _deposit_record(client, record, mapped, destination, workspace, report, allo
         progress=lambda standard, i, total: report("generating_metadata", f"{i + 1} of {total} formats" if standard else None),
     )
     files.extend(_file(destination, name, fmt) for fmt, name in outputs.items())
-    report("uploading")
+    record["hdm"] = prepare_manifest(destination, files, mapped["zenodo"], record_id=draft["id"])
+    files.append(_file(destination, "ro-crate-metadata.json", "Heritage Deposit Manifest"))
     record["draft"] = _send_assets(client, draft, bucket, destination, files, lambda detail, _: report("uploading", detail))
     if allow_preview:
-        try:
-            preview = client.preview_link(record["draft"]["id"], workspace / "sandbox-preview.json")
-            if preview:
-                record["draft"]["preview_url"] = preview
-        except (ValueError, RuntimeError, requests.RequestException):
-            record["warnings"].append("Sandbox could not provide a separate preview link.")
+        _preview(client, record, workspace)
+
+
+def _preview(client, record, workspace):
+    try:
+        preview = client.preview_link(record["draft"]["id"], workspace / "sandbox-preview.json")
+        if preview:
+            record["draft"]["preview_url"] = preview
+    except (ValueError, RuntimeError, requests.RequestException):
+        record.setdefault("warnings", []).append("Sandbox could not provide a separate preview link.")
+
+
+def _deposit_group(client, result, mapped_records, title, destination, workspace, report, allow_preview):
+    from services.deposit_layout_service import group_metadata
+    from services.model_group_deposit import group_package
+
+    metadata = group_metadata({"title": title}, [
+        {"zenodo_submission_metadata": mapped["zenodo"]} for mapped, _, _, _ in mapped_records
+    ])
+    report("creating_draft")
+    draft, bucket = _open_draft(client, metadata, workspace / "grouped-draft.json")
+    report("generating_metadata")
+    stage, assets, descriptor, receipt = group_package(destination, mapped_records, metadata, draft, report)
+    result.update(files=[descriptor], hdm=receipt)
+    result["draft"] = _send_assets(client, draft, bucket, stage, assets, lambda msg, _: report("uploading", msg))
+    if allow_preview:
+        _preview(client, result, workspace)
 
 
 def process(app, base, job):
@@ -194,7 +223,8 @@ def process(app, base, job):
     parameters = json.loads(job["input_json"])
     practice = parameters.get("run_mode") == "practice"
     mode = parameters["metadata_source"]
-    sample_id = parameters["practice_sample_id"] if practice else parameters["sample_id"]
+    grouped = parameters.get("deposit_layout") == "grouped"
+    sample_id = parameters["practice_sample_id"] if practice else parameters.get("grouped_sample_id") or parameters["sample_id"]
     is_batch = parameters.get("model_count", 1) > 1
     result = {"sample_id": sample_id}
     if is_batch:
@@ -211,6 +241,8 @@ def process(app, base, job):
                     raise ValueError("The active Zenodo Sandbox credential is missing.")
             library = {entry["id"]: entry for entry in sample_catalog()}
             entry = library[sample_id] if sample_id else None
+            if grouped and (practice or not entry or entry["format"] != "batch" or not parameters.get("group_title")):
+                raise ValueError("A grouped run needs an authorized sample batch and deposit title.")
             archive = LIBRARY / entry["filename"] if entry else workspace / ("model" + parameters["extension"])
             shutil.rmtree(prepared, ignore_errors=True)
             models = (prepare_sample_batch(archive, prepared, [row["filename"] for row in entry["records"]])
@@ -257,6 +289,8 @@ def process(app, base, job):
                     save_json(record_dir / "metadata.json", record["metadata"])
                     files.extend([_file(record_dir, "metadata.csv", "Source spreadsheet"),
                                   _file(record_dir, "metadata.json", "Mapped metadata")])
+                    record["hdm"] = prepare_manifest(record_dir, files, mapped["zenodo"])
+                    files.append(_file(record_dir, "ro-crate-metadata.json", "Heritage Deposit Manifest"))
                 mapped_records.append((mapped, record, record_dir, relative))
 
             if practice:
@@ -265,19 +299,23 @@ def process(app, base, job):
 
             client = DraftClient(token)
             try:
-                for index, (mapped, record, record_dir, relative) in enumerate(mapped_records, 1):
-                    def record_report(stage, detail=None):
-                        if is_batch:
-                            for item in record["files"]:
-                                item["path"] = f"{relative}/{item['name']}"
-                            label = f"Model {index} of {len(mapped_records)}"
-                            detail = f"{label} · {detail}" if detail else label
-                        report(stage, detail)
-                    worker_dir = workspace / "records" / relative if is_batch else workspace
-                    worker_dir.mkdir(parents=True, exist_ok=True)
-                    _deposit_record(client, record, mapped, record_dir, worker_dir, record_report,
-                                    bool(job["demo_window"] and sample_id))
-                    record_report("uploading")
+                if grouped:
+                    _deposit_group(client, result, mapped_records, parameters["group_title"], destination, workspace,
+                                   report, bool(job["demo_window"]))
+                else:
+                    for index, (mapped, record, record_dir, relative) in enumerate(mapped_records, 1):
+                        def record_report(stage, detail=None):
+                            if is_batch:
+                                for item in record["files"]:
+                                    item["path"] = f"{relative}/{item['name']}"
+                                label = f"Model {index} of {len(mapped_records)}"
+                                detail = f"{label} · {detail}" if detail else label
+                            report(stage, detail)
+                        worker_dir = workspace / "records" / relative if is_batch else workspace
+                        worker_dir.mkdir(parents=True, exist_ok=True)
+                        _deposit_record(client, record, mapped, record_dir, worker_dir, record_report,
+                                        bool(job["demo_window"] and sample_id))
+                        record_report("uploading")
             finally:
                 client._session.close()
             report("completed")
@@ -304,6 +342,7 @@ def run_worker(app, base, *, stop):
         queue.recover(base)
         beat = base / ".heartbeat"
         practice_beat = base / queue.PRACTICE_HEARTBEAT
+        group_beat = base / queue.GROUP_HEARTBEAT
         try:
             with ThreadPoolExecutor(max_workers=queue.WORKER_CAPACITY) as executor:
                 running = set()
@@ -311,6 +350,7 @@ def run_worker(app, base, *, stop):
                 while not stop.is_set():
                     beat.touch()
                     practice_beat.touch()
+                    group_beat.touch()
                     if time.monotonic() >= cleanup_at:
                         queue.expire(base)
                         cleanup_at = time.monotonic() + 60
@@ -323,4 +363,5 @@ def run_worker(app, base, *, stop):
                     stop.wait(0.5)
         finally:
             practice_beat.unlink(missing_ok=True)
+            group_beat.unlink(missing_ok=True)
             beat.unlink(missing_ok=True)

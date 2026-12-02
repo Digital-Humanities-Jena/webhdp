@@ -70,15 +70,19 @@ def summarize_outcomes(result, session, *, run_id=None, config=None, recoverable
             action = {'label': 'Review pending uploads' if pending else 'Review before publishing', 'route': record_route}
         else:
             action = {'label': 'Review outputs and metadata' if not attention else 'Review record issues', 'route': record_route}
-        records.append({'record_id': rid, 'filename': Path(detail.get('file_path') or '').name or f'Record {rid}',
+        records.append({'record_id': rid, 'entity_key': detail.get('entity_key'),
+                        'group_key': detail.get('group_key') or detail.get('deposit_group_key'),
+                        'group_title': detail.get('group_title') or detail.get('deposit_group_title'),
+                        'filename': Path(detail.get('file_path') or '').name or f'Record {rid}',
                         'file_path': detail.get('file_path'), 'title': local.get('record_title'),
                         'status': 'needs_attention' if attention else 'completed', 'publication_status': publication,
                         'steps': steps, 'issue': detail.get('error'), 'warnings': detail.get('warnings') or [],
                         'next_action': action, 'record_route': record_route})
-    return {'records': records, 'summary': {'total': len(records),
+    deposits = {record['record_id']: record['publication_status'] for record in records}
+    return {'records': records, 'summary': {'total': len(records), 'deposits': len(deposits),
             'completed': sum(record['status'] == 'completed' for record in records),
             'needs_attention': sum(record['status'] == 'needs_attention' for record in records),
-            'drafts': sum(record['publication_status'] == 'draft' for record in records),
-            'published': sum(record['publication_status'] == 'published' for record in records)},
+            'drafts': sum(status == 'draft' for status in deposits.values()),
+            'published': sum(status == 'published' for status in deposits.values())},
             'can_recover': recoverable,
             'recovery_route': f'/workflow/submit?sessionId={session.id}&recoverRunId={run_id}' if recoverable else None}

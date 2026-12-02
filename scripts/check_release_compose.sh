@@ -61,6 +61,7 @@ for mode in connected offline; do
     mkdir -p "$mode/scripts"
     cp docker-compose{.prod,.local,.offline}.yml "$mode/"
     cp "$root_dir/scripts/init_local_compose.py" "$mode/scripts/"
+    cp "$root_dir/version.json" "$mode/"
     cd "$mode"
     args=(--port 18080)
     if [[ "$mode" == offline ]]; then
