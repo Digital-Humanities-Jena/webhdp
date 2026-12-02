@@ -6,6 +6,8 @@ Alpha-6 introduces campaign deposit layouts and edition-bound Heritage Deposit M
 
 Deploy the matching backend, worker, frontend and any enabled HPC-Link gateway. The source lock pins the Heritage Deposit Manifest reference implementation at 1.0.2 by wheel checksum. The deployed data contracts are HDM 1.0.0 and Collection Index 1.0.0. The backend builds its own manifests and can verify them offline after installation. No external model, GPU or repository credential is needed for local package validation.
 
+Alpha-6 uses the same application database revision as Alpha-5, `ca51b029df10`. When upgrading from Alpha-4 or earlier, apply the database migration and check the restored installation before opening projects with Alpha-6. [Alpha-5 migration instructions](upgrade_alpha5.md)
+
 Writable project files are upgraded on first use to `webhdp-local-3`. Preserve the project-owned `.webhdp-hdm` staging area with the session for draft inspection and resumption. Allow free space for the staged copies of active deposits and overlapping generations during updates. Large ZIP inventories also require time to read and checksum uncompressed members. Keep storage quotas and worker concurrency appropriate for the largest concurrent deposits. [Project schema](../architecture/hdpc_schema.md)
 
 By default new session drafts use HDM. `WEBHDP_HDM_ENABLED=false` on the application and workers selects legacy single-record handling for new drafts where supported. Grouped deposits always use HDM. Already managed drafts retain their verification requirements. The guided model and external draft-only component workflows include their own verification. Existing published editions retain the exact bytes originally deposited. [Deposit workflow](deposit_manifests.md)

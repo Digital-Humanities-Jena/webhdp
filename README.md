@@ -7,7 +7,7 @@ Zenodo workflows, and generated EDM, CIDOC-CRM, JSON-LD, IIIF, and METS/MODS out
 Canonical source repository:
 `https://github.com/Digital-Humanities-Jena/webhdp`
 
-**WebHDP v0.1.0-alpha.6** · [Release notes](RELEASE_NOTES.md) · [Upgrade guide](docs/guides/upgrade_alpha6.md)
+**[WebHDP v0.1.0-alpha.6](https://github.com/Digital-Humanities-Jena/webhdp/releases/tag/v0.1.0-alpha.6)** · [Zenodo software archive](https://doi.org/10.5281/zenodo.24698205) · [Release notes](RELEASE_NOTES.md) · [Upgrade guide](docs/guides/upgrade_alpha6.md)
 
 ## What WebHDP Does
 
@@ -317,8 +317,9 @@ INFINITY, officially titled "Multidimensional knowledge-based annotation for
 ethical context-aware heritage data life cycles", funded by the European
 Commission under Grant Agreement No. 101233051.
 
-Citation metadata is provided in [CITATION.cff](CITATION.cff). Author and
-acknowledgement details are maintained in [AUTHORS.md](AUTHORS.md).
+Cite this release as Ukolov, Dominik (2026). *WebHDP* (version 0.1.0-alpha.6). Zenodo. [doi:10.5281/zenodo.24698205](https://doi.org/10.5281/zenodo.24698205)
+
+The release creator is Dominik Ukolov, Digital Humanities, Friedrich-Schiller-University Jena. [Machine-readable citation](CITATION.cff) · [Project credits](AUTHORS.md)
 
 ## Release And Publishing
 

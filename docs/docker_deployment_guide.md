@@ -4,7 +4,7 @@ This document explains the multi-architecture Docker setup and the tiered Docker
 
 ## 0. Deployment Prerequisites
 
-Before running any deployment commands, ensure the following files are available on the server and configured correctly. For an existing installation, follow the [Alpha-5 upgrade checklist](guides/upgrade_alpha5.md) for backup, migration and staging.
+Before running any deployment commands, ensure the following files are available on the server and configured correctly. For an existing installation, follow the [Alpha-6 upgrade checklist](guides/upgrade_alpha6.md) for backup, migration and staging.
 
 ### Files to Transfer
 Transfer the **entire project directory** to your server. The Docker build process requires the full source code context.

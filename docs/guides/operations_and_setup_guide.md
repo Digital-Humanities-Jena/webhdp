@@ -2,7 +2,7 @@
 
 This guide is for administrators and operators preparing WebHDP for production or a public scientific demonstration.
 
-For an existing deployment, start with the [Alpha-5 upgrade checklist](upgrade_alpha5.md).
+For an existing deployment, start with the [Alpha-6 upgrade checklist](upgrade_alpha6.md).
 For a public presentation, use the [pre-reserved GPU runbook](prereserved_gpu_demo.md).
 For external applications, use the separate [WebHDP-Link deployment runbook](webhdp_link_deployment.md).
 

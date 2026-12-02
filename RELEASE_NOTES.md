@@ -1,6 +1,6 @@
 # WebHDP Release Notes
 
-## 0.1.0-alpha.6
+## 0.1.0-alpha.6 - 2026-12-02
 
 - Choose individual or grouped deposits in Submit. One campaign can define several named deposits. Each grouped deposit has one edition and one publication outcome. Its members retain their own catalogue identifiers, attachments and per-entity metadata reports.
 - New deposits carry a root Heritage Deposit Manifest. WebHDP records the approved payload, checksums, media types, representations and archive members. An authoritative item-to-member mapping can produce a companion Collection Index.
@@ -8,7 +8,7 @@
 - Verify staged bytes and compare the current draft inventory before publication. Retries reuse confirmed uploads and stop on inconsistent files or an ambiguous remote operation. Guided practice, the model Sandbox workflow, WebHDP-Link and the allocation-side draft uploader also generate manifests. The guided three-model sample supports one combined draft or three individual drafts.
 - The project format is `webhdp-local-3`. A project records its layout, member identities and file assignments independently of the remote record ID. The reference HDM implementation is pinned to 1.0.2.
 
-[Deposit workflow](docs/guides/deposit_manifests.md) · [Upgrade and rollback](docs/guides/upgrade_alpha6.md)
+[Deposit workflow](docs/guides/deposit_manifests.md) · [Upgrade and rollback](docs/guides/upgrade_alpha6.md) · [GitHub downloads](https://github.com/Digital-Humanities-Jena/webhdp/releases/tag/v0.1.0-alpha.6) · [Zenodo software archive](https://doi.org/10.5281/zenodo.24698205)
 
 ## 0.1.0-alpha.5 - 2026-12-01
 

@@ -6,7 +6,7 @@ their own machine before reading the full operations guide.
 
 ## What to install
 
-Use Docker Engine or Docker Desktop with Compose v2 and Python 3 for the local configuration helper. Allow at least 8 GB of free disk space for the images, working data and a small upload. The offline release kit contains Linux/amd64 images. Apple Silicon needs x86-64 container emulation. Existing installations should follow the [Alpha-5 upgrade guide](upgrade_alpha5.md).
+Use Docker Engine or Docker Desktop with Compose v2 and Python 3 for the local configuration helper. Allow at least 8 GB of free disk space for the images, working data and a small upload. The offline release kit contains Linux/amd64 images. Apple Silicon needs x86-64 container emulation. Existing installations should follow the [Alpha-6 upgrade guide](upgrade_alpha6.md).
 
 ## 1. Start from the offline release kit
 
@@ -119,4 +119,4 @@ The detailed runbook is [Local EDM Validator](local_edm_validator.md).
 
 ## Before updating
 
-Keep a backup of the database, complete session storage and the corresponding `.env`. The offline installation uses named Docker volumes. The networked source installation uses the mount locations configured in its Compose project. Follow the [Alpha-5 upgrade guide](upgrade_alpha5.md) before replacing an existing release.
+Keep a backup of the database, complete session storage and the corresponding `.env`. The offline installation uses named Docker volumes. The networked source installation uses the mount locations configured in its Compose project. Follow the [Alpha-6 upgrade guide](upgrade_alpha6.md) before replacing an existing release.
