@@ -22,6 +22,10 @@ bash hpc-link/scripts/install_hdm_runtime.sh "$HOME/.local/share/webhdp/hdm-1.0.
 
 The installer verifies the distribution hashes in `hpc-link/scripts/hdm-runtime.lock`. The compute allocation reads the approved session files and runs the upload with its credential supplied over stdin. Its checkpoint belongs to that private workspace. A lost response after draft creation with no saved edition ID requires reconciliation. Preserve the checkpoint when diagnosing interruptions.
 
+### Allocation draft compatibility
+
+Existing single-object requests can continue omitting file membership. For a grouped edition, upgrade the gateway and supply an explicit subject assignment on every file. A file shared by several objects carries all their identifiers. When resuming an existing `deposition_id`, confirm that its repository metadata includes the intended rights and description. The uploader holds conflicting rights, changed descriptors and unexpected bytes for reconciliation. The local qualification covers shared files, interrupted uploads and existing drafts with a simulated repository. [Allocation API and example](../api/webhdp_api_reference.md#allocation-side-draft-file-membership)
+
 ## Rehearse locally
 
 1. Use a disposable session and two source paths that share a basename. Choose the default layout and verify two entity assignments. In a separate practice campaign choose a grouped deposit and confirm both assignments, the chosen title, and separate member metadata.

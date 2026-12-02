@@ -992,6 +992,29 @@ Administrators register and edit WebHDP grants:
 See the [demo runbook](../guides/prereserved_gpu_demo.md) for the separate,
 private HPC-Link registration and staging/rehearsal steps.
 
+### Allocation-side draft file membership
+
+Administrators can upload approved allocation files to one unpublished edition with `POST /api/v1/hpc-link/allocations/<allocation_id>/zenodo/upload-draft`. The allocation takes each file's physical deposit key from `name`. To distinguish objects within the edition, put a `subjects` array inside each file's `metadata`. For example, a shared note can describe both a keyboard and its roll.
+
+```json
+{
+  "remote_path": "/example/session/output/conservation-notes.txt",
+  "name": "conservation-notes.txt",
+  "metadata": {
+    "mediaType": "text/plain",
+    "representationType": "conservation-notes",
+    "subjects": [
+      {"id": "K-1", "name": "Player piano"},
+      {"id": "R-2", "name": "Perforated roll"}
+    ]
+  }
+}
+```
+
+Replace the example path with an absolute file path inside the registered allocation output directory. Each distinct `id` identifies one subject across the edition and must have the same `name` wherever it occurs. Names may be shared by different identifiers. When any file declares membership, every file requires at least one subject. List a subject once per file. WebHDP stores shared bytes once and creates a representation for each declared subject. Omitting `subjects` on every file retains the single-subject layout.
+
+For an existing `deposition_id`, callers can omit record `metadata`. The allocation reads the repository's title, description, date and applicable terms. If the repository omits its publication date, the operation records a fallback date once. Supplied license, access right and access conditions must agree with the draft. New editions require a title, description and applicable terms. The worker verifies the exact repository inventory and records a descriptor receipt. Reversing the file order or the order of a file's subjects preserves the operation and descriptor.
+
 ## 21. WebHDP-Link API (`/api/v1/link`)
 
 The [Link OpenAPI contract](webhdp-link.openapi.json), also served at
