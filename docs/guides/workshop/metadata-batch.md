@@ -4,7 +4,7 @@ Use this workflow when a catalogue spreadsheet describes several local files. Th
 
 ## Review the spreadsheet-to-file match
 
-1. Open **Uploads → Batch upload with spreadsheet**. Choose a ZIP and the Metadata Source File (MSF). Try **Three-model batch** and the `metadata.csv` already inside it. Check the filename header and that all three rows use exact relative paths, including `painted-floor-tile/tile/tile.gltf`. [Sample library](https://hdp.3drepo.eu/model-publication/samples) · [Upload](https://hdp.3drepo.eu/workflow/upload)
+1. Download **Three-model batch** and extract its `metadata.csv` to a separate file. Open **Uploads → Batch upload with spreadsheet**. Select the original ZIP and attach the extracted CSV as the Metadata Source File (MSF). Check the filename header and that all three rows use exact relative paths, including `painted-floor-tile/tile/tile.gltf`. [Sample library](https://hdp.3drepo.eu/model-publication/samples) · [Upload](https://hdp.3drepo.eu/workflow/upload)
 2. Follow the spreadsheet checks. Correct ambiguous filenames or missing required values and save any duplicate or version decision before continuing. Wait for the scan and use file review to inspect the intended sources before confirming the selection.
 3. In **Linked Metadata**, pick the standard and modality. Use **Preview record → Test Mapping** on more than one row and compare the selected title, source path and field origins. For EDM, continue with the [Europeana exercise](europeana-edm.md). [Full MSF QA workflow](../end_to_end_user_guide.md#step-2-msf-qa-batch-only)
 
