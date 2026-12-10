@@ -76,18 +76,43 @@ test('retains the manifest and shows archive fallback after an interrupted rendi
   await expect(page.getByText(rendition.entry.sha256, { exact: true })).toBeVisible()
 })
 
-test('retains the direct download when inline 3D loading fails', async ({ page }) => {
+test('retries the same public model with a fresh viewer URL and preserves the direct link', async ({ page }) => {
   await page.route(apiV1(endpoint), route => fulfillJson(route, { data: record }))
-  let modelRequests = 0
-  await page.route(model, route => {
-    modelRequests++
+  const canonical = new URL(model)
+  const modelRequests: string[] = []
+  await page.route(url => url.origin === canonical.origin && url.pathname === canonical.pathname, route => {
+    modelRequests.push(route.request().url())
     return route.abort('failed')
   })
   await page.goto(path)
-  await expect(page.getByRole('button', { name: 'Load 3D preview' })).toBeVisible()
-  expect(modelRequests).toBe(0)
-  await page.getByRole('button', { name: 'Load 3D preview' }).click()
-  await expect(page.getByText('This browser could not load the 3D preview.', { exact: false })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Retry 3D preview' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Open model file on Zenodo' })).toHaveAttribute('href', model)
+  const load = page.getByRole('button', { name: 'Load 3D preview' })
+  const retry = page.getByRole('button', { name: 'Retry 3D preview' })
+  const file = page.getByRole('link', { name: 'Open model file on Zenodo' })
+  await expect(load).toBeVisible()
+  expect(modelRequests).toHaveLength(0)
+
+  async function expectFailedRequest(button: typeof load, requestCount: number) {
+    await button.click()
+    await expect.poll(() => modelRequests.length).toBe(requestCount)
+    await expect(page.getByText('This browser could not load the 3D preview.', { exact: false })).toBeVisible()
+    await expect(file).toHaveAttribute('href', model)
+  }
+
+  await expectFailedRequest(load, 1)
+  expect(modelRequests[0]).toBe(model)
+  await expectFailedRequest(retry, 2)
+  await expectFailedRequest(retry, 3)
+  await page.reload()
+  await expectFailedRequest(load, 4)
+  await expectFailedRequest(retry, 5)
+
+  const retries = [modelRequests[1], modelRequests[2], modelRequests[4]].map(value => new URL(value))
+  const retryKeys = retries.map(url => url.searchParams.get('webhdp_preview_retry'))
+  for (const url of retries) {
+    expect(url.origin).toBe(canonical.origin)
+    expect(url.pathname).toBe(canonical.pathname)
+    expect(Array.from(url.searchParams.keys())).toEqual(['webhdp_preview_retry'])
+  }
+  expect(retryKeys.every(Boolean)).toBe(true)
+  expect(new Set(retryKeys).size).toBe(retryKeys.length)
 })

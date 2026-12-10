@@ -2,7 +2,7 @@
   <div class="overflow-hidden border border-slate-200 bg-slate-100">
     <PlaygroundModelViewer
       v-if="previewLoaded && canPreview"
-      :src="record.model_preview.url"
+      :src="previewSource"
       :alt="record.title || record.model_preview.filename || '3D model preview'"
       @preview-error="showPreviewError"
     />
@@ -46,6 +46,7 @@ const props = defineProps({
 
 const previewLoaded = ref(false)
 const previewFailed = ref(false)
+const previewSource = ref('')
 const thumbnailFailed = ref(false)
 const modelPreview = computed(() => props.record?.model_preview || {})
 const canPreview = computed(() => Boolean(modelPreview.value.can_inline_preview && modelPreview.value.url))
@@ -62,6 +63,14 @@ const previewMessage = computed(() => {
 })
 
 function loadPreview() {
+  if (previewFailed.value) {
+    // The viewer caches failed loads by URL. Retrying needs a new cache key for the same file.
+    const retryUrl = new URL(modelPreview.value.url)
+    retryUrl.searchParams.set('webhdp_preview_retry', crypto.randomUUID())
+    previewSource.value = retryUrl.href
+  } else {
+    previewSource.value ||= modelPreview.value.url
+  }
   previewFailed.value = false
   previewLoaded.value = true
 }
@@ -76,6 +85,7 @@ watch(
   () => {
     previewLoaded.value = false
     previewFailed.value = false
+    previewSource.value = ''
     thumbnailFailed.value = false
   }
 )
