@@ -2,6 +2,7 @@
 // Service for Metadata Source File (MSF) operations
 
 import api from './api'
+import { buildApiBaseUrl } from './apiBase'
 
 const msfService = {
     /**
@@ -140,7 +141,7 @@ const msfService = {
      */
     async exportLocalMsf(payload) {
         const token = sessionStorage.getItem('token')
-        const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1'
+        const baseURL = buildApiBaseUrl(import.meta.env.VITE_API_URL)
         const response = await fetch(`${baseURL}/msf/tools/local/export`, {
             method: 'POST',
             headers: {

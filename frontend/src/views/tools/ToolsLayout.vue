@@ -2,16 +2,36 @@
   <router-view v-if="isPipelineConstructorRoute" />
 
   <div v-else class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-    <div class="mb-6">
+    <div class="mb-6" v-if="isToolsIndex">
       <h1 class="text-2xl font-bold text-gray-900">Tools</h1>
       <p class="mt-1 text-sm text-gray-600">
-        Operational utilities for preflight checks, metadata QA, and runtime maintenance.
+        Choose a tool for checking files, testing a component, or managing a workspace.
       </p>
     </div>
 
-    <div class="lg:grid lg:grid-cols-12 lg:gap-x-5">
+    <div v-if="isToolsIndex">
+      <p v-if="contextError" role="alert" class="text-sm text-slate-700">Could not load available tools.</p>
+      <p v-else-if="!context" role="status" class="text-sm text-slate-600">Loading available tools…</p>
+      <p v-else-if="!enabledItems.length" class="text-sm text-slate-700">No tools are available for your account on this deployment.</p>
+      <div v-else class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <router-link v-for="item in enabledItems" :key="item.href" :to="item.href"
+          :data-testid="`tools-nav-enabled-${item.featureKey}`"
+          class="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 hover:border-indigo-300 hover:bg-indigo-50 focus-visible:outline-indigo-600">
+          <component :is="item.icon" aria-hidden="true" class="mt-0.5 h-5 w-5 shrink-0 text-indigo-700" />
+          <div>
+            <p class="font-semibold text-slate-900">{{ item.name }}</p>
+            <p class="mt-1 text-sm text-slate-600">{{ item.description }}</p>
+          </div>
+        </router-link>
+      </div>
+      <button v-if="contextError" type="button" class="mt-3 text-sm text-indigo-700 underline" @click="loadContext">Try again</button>
+      <router-link v-else-if="context && !enabledItems.length" to="/uploads" class="mt-3 inline-block text-sm text-indigo-700 underline">Open Uploads</router-link>
+    </div>
+
+    <div v-if="!isToolsIndex" class="lg:grid lg:grid-cols-12 lg:gap-x-5">
       <aside class="py-2 lg:py-0 lg:col-span-3">
-        <nav aria-label="Available tools" class="flex gap-2 overflow-x-auto pb-2 lg:block lg:space-y-1 lg:overflow-visible lg:pb-0">
+        <router-link to="/tools" class="mb-3 inline-block text-sm font-medium text-indigo-700 underline">All tools</router-link>
+        <nav aria-label="Available tools" class="hidden lg:block lg:space-y-1">
           <router-link
             v-for="item in enabledItems"
             :key="item.name"
@@ -39,35 +59,29 @@
 
         </nav>
 
-        <details v-if="disabledItems.length" class="mt-3 rounded-md border border-gray-200 bg-white p-3 text-sm text-gray-700">
-          <summary class="cursor-pointer font-medium">Unavailable tools ({{ disabledItems.length }})</summary>
-          <ul class="mt-2 space-y-2">
-            <li v-for="item in disabledItems" :key="item.name" :data-testid="`tools-nav-disabled-${item.featureKey}`">
-              <router-link v-if="item.href === '/tools/pipeline-preflight'" :to="item.href" class="font-medium text-indigo-700 underline">{{ item.name }}</router-link>
-              <span v-else class="font-medium">{{ item.name }}</span>
-              <p class="text-xs text-gray-600">{{ item.disabledReason }}</p>
-            </li>
-          </ul>
-        </details>
       </aside>
 
       <div class="mt-6 space-y-6 lg:mt-0 lg:col-span-9">
-        <router-view v-if="!isToolsIndex" />
-        <div v-else class="rounded-lg bg-white p-6 shadow">
-          <p v-if="contextError" role="alert" class="text-sm text-gray-700">Could not load available tools.</p>
-          <p v-else-if="!context || enabledItems.length" role="status" class="text-sm text-gray-600">Loading available tools…</p>
-          <p v-else class="text-sm text-gray-700">No tools are available for your account on this deployment.</p>
-          <button v-if="contextError" type="button" class="mt-3 text-sm text-indigo-700 underline" @click="loadContext">Try again</button>
-          <router-link v-else-if="context && !enabledItems.length" to="/uploads" class="mt-3 inline-block text-sm text-indigo-700 underline">Open Uploads</router-link>
-        </div>
+        <router-view />
       </div>
     </div>
+
+    <details v-if="disabledItems.length" class="mt-5 rounded-md border border-slate-200 bg-white p-3 text-sm text-slate-700">
+      <summary class="cursor-pointer font-medium">Unavailable tools ({{ disabledItems.length }})</summary>
+      <ul class="mt-3 grid gap-3 sm:grid-cols-2">
+        <li v-for="item in disabledItems" :key="item.name" :data-testid="`tools-nav-disabled-${item.featureKey}`">
+          <router-link v-if="item.href === '/tools/pipeline-preflight'" :to="item.href" class="font-medium text-indigo-700 underline">{{ item.name }}</router-link>
+          <span v-else class="font-medium">{{ item.name }}</span>
+          <p class="text-xs text-slate-600">{{ item.disabledReason }}</p>
+        </li>
+      </ul>
+    </details>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, provide, ref, watchEffect } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, provide, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   BeakerIcon,
   ClipboardDocumentCheckIcon,
@@ -82,7 +96,6 @@ import {
 import toolsService from '@/services/tools.service'
 
 const route = useRoute()
-const router = useRouter()
 const context = ref(null)
 const contextError = ref(false)
 const isToolsIndex = computed(() => route.name === 'ToolsOverview')
@@ -91,90 +104,105 @@ const isPipelineConstructorRoute = computed(() => route.name === 'PipelineConstr
 const rawNavigation = [
   {
     name: 'Playground',
+    description: 'Try one HDP Component with a sample or your own file.',
     href: '/tools/playground',
     icon: BeakerIcon,
     featureKey: 'native_playground'
   },
   {
     name: 'Pipeline Constructor',
+    description: 'Connect components, check their inputs, and save a pipeline.',
     href: '/tools/pipeline-constructor',
     icon: RectangleStackIcon,
     featureKey: 'pipeline_constructor'
   },
   {
     name: 'Pipeline Preflight',
+    description: 'Check the inputs and requirements before processing.',
     href: '/tools/pipeline-preflight',
     icon: ClipboardDocumentCheckIcon,
     featureKey: 'pipeline_preflight'
   },
   {
     name: 'MSF Validator (Local)',
+    description: 'Check a local metadata spreadsheet against its source files.',
     href: '/tools/msf-validator-local',
     icon: WrenchScrewdriverIcon,
-    featureKey: 'pipeline_preflight'
+    featureKey: 'msf_validator_local'
   },
   {
     name: 'MSF Reference Repair',
+    description: 'Find and correct file references in a spreadsheet.',
     href: '/tools/msf-reference-repair',
     icon: WrenchScrewdriverIcon,
     featureKey: 'msf_reference_repair'
   },
   {
     name: 'Metadata Normalizer',
+    description: 'Review how spreadsheet values are normalized.',
     href: '/tools/metadata-normalizer',
     icon: SparklesIcon,
     featureKey: 'metadata_normalizer'
   },
   {
     name: 'Output Preview QA',
+    description: 'Inspect representative files and processing outputs.',
     href: '/tools/output-preview-qa',
     icon: DocumentMagnifyingGlassIcon,
     featureKey: 'output_preview_qa'
   },
   {
     name: 'HPC Diagnostics',
+    description: 'Check the connection to the compute service.',
     href: '/tools/hpc-diagnostics',
     icon: CpuChipIcon,
     featureKey: 'hpc_diagnostics'
   },
   {
     name: 'HDP Component Installer',
+    description: 'Validate and install a component for this deployment.',
     href: '/tools/hdp-components/install',
     icon: ArrowDownTrayIcon,
     featureKey: 'hdp_component_installer'
   },
   {
     name: 'Session Cleanup',
+    description: 'Review which session files can be removed.',
     href: '/tools/session-cleanup',
     icon: TrashIcon,
     featureKey: 'session_cleanup'
   },
   {
     name: 'Zenodo Batch Ops',
+    description: 'Review and manage records in bulk for a Zenodo community.',
     href: '/tools/zenodo-batch-operations',
     icon: RectangleStackIcon,
     featureKey: 'zenodo_batch_operations'
   },
   {
     name: 'Zenodo Account Retrieval',
+    description: 'Retrieve accessible records using a Zenodo account.',
     href: '/tools/zenodo-account-retrieval',
     icon: ArrowDownTrayIcon,
     featureKey: 'zenodo_account_retrieval'
   },
   {
     name: 'Zenodo OAI Harvest',
+    description: 'Collect public repository metadata through OAI-PMH.',
     href: '/tools/zenodo-oai-harvest',
     icon: ArrowDownTrayIcon,
     featureKey: 'zenodo_oai_harvest'
   },
   {
     name: 'Community Moderation',
+    description: 'Review and act on Zenodo community requests.',
     href: '/tools/community-moderation',
     icon: RectangleStackIcon,
     featureKey: 'community_moderation'
   },
   {
     name: 'Community Migration',
+    description: 'Plan and review changes to community records.',
     href: '/tools/community-migration',
     icon: RectangleStackIcon,
     featureKey: 'community_migration'
@@ -208,11 +236,6 @@ const loadContext = async () => {
 
 provide('tools-context', { context, contextError, loadContext })
 
-watchEffect(() => {
-  if (isToolsIndex.value && enabledItems.value.length) {
-    void router.replace({ path: enabledItems.value[0].href, query: route.query, hash: route.hash })
-  }
-})
 
 onMounted(loadContext)
 </script>

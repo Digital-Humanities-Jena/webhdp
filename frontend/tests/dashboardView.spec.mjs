@@ -97,4 +97,22 @@ describe('DashboardView', () => {
     const sharedExportButton = wrapper.findAll('button').find((button) => button.text() === 'Download Shared Export')
     expect(sharedExportButton).toBeTruthy()
   })
+
+  it('cannot show a late personal response in the institution session list', async () => {
+    const sessions = (id) => ({ data: { sessions: [{ id, status: 'active' }] } })
+    let finishPersonal
+    mocked.fileService.listSessions.mockResolvedValueOnce(sessions(1))
+      .mockImplementationOnce(() => new Promise(resolve => { finishPersonal = resolve }))
+      .mockResolvedValueOnce(sessions(42))
+    const wrapper = mount(DashboardView)
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Personal').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === 'Institution').trigger('click')
+    await flushPromises()
+    finishPersonal(sessions(99))
+    await flushPromises()
+    expect(wrapper.text()).toContain('Session #42')
+    expect(wrapper.text()).not.toContain('Session #99')
+    wrapper.unmount()
+  })
 })

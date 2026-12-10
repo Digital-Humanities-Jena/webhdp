@@ -24,17 +24,45 @@ export function linkProgressPhase(run) {
 
 export function linkLoginDestination(value, fallback = '/workflow/upload') {
   // Resume only known workflow pages. Never accept an external URL.
-  if (typeof value !== 'string' || /[\\\r\n]/.test(value)) return fallback
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\r\n]/.test(value)) return fallback
   try {
     const destination = new URL(value, 'https://webhdp.invalid')
-    const allowed = ['/model-publication', '/onboarding', '/tutorial/3d', '/institution-invitation', '/account/setup'].includes(destination.pathname)
-      || (destination.pathname === '/link/authorize' && value.startsWith('/link/authorize?'))
-      || /^\/link\/jobs(?:\/[A-Za-z0-9_-]{1,80})?$/.test(destination.pathname)
-    if (destination.origin === 'https://webhdp.invalid' && value.startsWith('/') && allowed) {
-      return destination.pathname + destination.search
+    if (destination.origin !== 'https://webhdp.invalid') return fallback
+    const path = destination.pathname
+    if (path === '/link/authorize' && value.startsWith('/link/authorize?')) {
+      return path + destination.search
+    }
+    if (/^\/link\/jobs(?:\/[A-Za-z0-9_-]{1,80})?$/.test(path)) {
+      return keepDestinationQuery(destination, ['tab'])
+    }
+    if (['/model-publication', '/tutorial/3d'].includes(path)) return keepDestinationQuery(destination, ['sample'])
+    if (path === '/onboarding') return keepDestinationQuery(destination, ['tour'])
+    if (['/institution-invitation', '/account/setup'].includes(path)) return path
+    if (isWorkspaceDestination(path)) {
+      return keepDestinationQuery(destination, ['sessionId', 'resume', 'runId', 'recoverRunId', 'submissionId', 'tab'])
     }
   } catch { /* Fall through to the standard signed-in destination. */ }
   return fallback
+}
+
+function keepDestinationQuery(destination, allowed) {
+  const query = new URLSearchParams()
+  for (const [key, value] of destination.searchParams) {
+    if (allowed.includes(key) && /^[A-Za-z0-9_-]{1,80}$/.test(value) && !query.has(key)) query.set(key, value)
+  }
+  return destination.pathname + (query.size ? '?' + query.toString() : '')
+}
+
+function isWorkspaceDestination(path) {
+  return /^\/workflow\/(?:upload|msf-analysis|files|metadata|edm-selection|pipeline|submit|processing)$/.test(path)
+    || /^\/(?:uploads|submissions)(?:\/[1-9][0-9]*)?$/.test(path)
+    || /^\/sessions\/[1-9][0-9]*\/(?:records(?:\/[1-9][0-9]*)?|provenance-report)$/.test(path)
+    || /^\/runs\/[A-Za-z0-9_-]{1,80}$/.test(path)
+}
+
+export function onboardingContinuation(value) {
+  const destination = linkLoginDestination(value, null)
+  return destination && isWorkspaceDestination(destination.split('?')[0]) ? destination : null
 }
 
 export function authorizationParameters(query) {

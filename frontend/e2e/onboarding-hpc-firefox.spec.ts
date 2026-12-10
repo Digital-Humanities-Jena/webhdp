@@ -239,7 +239,8 @@ test.describe('Firefox onboarding and HPC access request flow', () => {
     await page.getByTestId('login-email').fill(adminBase.email)
     await page.getByTestId('login-password').fill('SecretPass123!')
     await page.getByTestId('login-submit').click()
-    await page.getByRole('link', { name: 'HPC Admin' }).click()
+    await page.getByText('More', { exact: true }).click()
+    await page.getByRole('link', { name: 'HPC administration' }).click()
 
     await expect(page).toHaveURL(/\/admin\/hpc-access$/)
     await expect(page.getByText(userBase.email)).toBeVisible()
@@ -271,6 +272,7 @@ test.describe('Firefox onboarding and HPC access request flow', () => {
     expect(onboardingActions).toEqual(['complete'])
     await page.getByRole('button', { name: 'Continue to upload' }).click()
     await expect(page).toHaveURL(/\/workflow\/upload$/)
+    await page.getByText('More', { exact: true }).click()
     await expect(page.getByRole('link', { name: 'Getting started' })).toBeVisible()
     await page.getByRole('link', { name: 'HPC Access' }).click()
     await expect(page.getByText('Access: Enabled')).toBeVisible()

@@ -837,6 +837,10 @@ def tools_context():
                         "enabled": local_admin_enabled,
                         "reason": "Requires admin and local mode",
                     },
+                    "msf_validator_local": {
+                        "enabled": local_admin_enabled,
+                        "reason": "Requires admin and local mode",
+                    },
                     "native_playground": {
                         "enabled": True,
                         "reason": "Requires authentication",

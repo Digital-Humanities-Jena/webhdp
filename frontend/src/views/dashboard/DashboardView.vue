@@ -18,11 +18,12 @@
             <h2 class="text-lg font-medium text-gray-900">Your Sessions</h2>
             <p class="text-sm text-gray-500 mt-1">A session groups your uploaded files, descriptions and processing choices. Resume a session to continue where you left off.</p>
           </div>
-          <div class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1">
+          <div class="inline-flex flex-wrap rounded-lg border border-gray-200 bg-gray-50 p-1" role="group" aria-label="Session workspace">
             <button
               v-for="scope in scopes"
               :key="scope.value"
               type="button"
+              :aria-pressed="currentScope === scope.value"
               class="px-3 py-1.5 text-xs font-medium rounded-md transition-colors"
               :class="currentScope === scope.value ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600 hover:text-gray-900'"
               @click="changeScope(scope.value)"
@@ -53,7 +54,7 @@
               <div>
                 <p class="text-sm font-medium text-gray-900">Session #{{ session.id }}</p>
                 <p class="text-sm text-gray-500">{{ formatDate(session.created_at) }}</p>
-                <p class="text-xs text-gray-400 mt-1">{{ session.file_count }} files</p>
+                <p class="text-xs text-gray-600 mt-1">{{ session.file_count }} {{ session.file_count === 1 ? 'file' : 'files' }}</p>
                 <div class="mt-2 flex flex-wrap gap-2">
                   <span class="px-2.5 py-1 text-[11px] font-medium rounded-full bg-gray-100 text-gray-700">
                     {{ session.workspace?.type === 'institution' ? 'Institution workspace' : 'Personal workspace' }}
@@ -63,12 +64,6 @@
                     class="px-2.5 py-1 text-[11px] font-medium rounded-full bg-indigo-100 text-indigo-700"
                   >
                     {{ session.workspace.institution.name }}
-                  </span>
-                  <span class="px-2.5 py-1 text-[11px] font-medium rounded-full bg-amber-100 text-amber-700">
-                    {{ formatCredentialSource(session.publishing_context?.effective_credential_source) }}
-                  </span>
-                  <span class="px-2.5 py-1 text-[11px] font-medium rounded-full bg-emerald-100 text-emerald-700">
-                    {{ session.publishing_context?.default_zenodo_environment || 'sandbox' }}
                   </span>
                   <span
                     v-if="session.access_mode === 'explorer_only'"
@@ -127,51 +122,38 @@
                 >
                   {{ session.workflow_hint?.resume_label || 'Resume Workflow' }}
                 </button>
+                <router-link v-else-if="session.access_mode === 'explorer_only'"
+                  :to="`/sessions/${session.id}/records`"
+                  class="rounded-md border border-indigo-200 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50">
+                  Open records
+                </router-link>
 
-                <button
-                  v-if="session.permissions?.can_manage"
-                  @click="openGovernanceDrawer(session)"
-                  class="px-3 py-1 text-xs font-medium rounded-full border text-slate-700 border-slate-200 hover:bg-slate-50"
-                >
-                  Manage Session
-                </button>
-
-                <button
-                  v-if="canDownloadSharedHdpc(session)"
-                  @click="handleDownloadSharedHdpc(session.id)"
-                  class="px-3 py-1 text-xs font-medium rounded-full
-                         border text-emerald-700 border-emerald-200 hover:bg-emerald-50"
-                  :title="session.shared_hdpc_download_policy?.message || 'Download sanitized shared export'"
-                >
-                  Download Shared Export
-                </button>
-
-                <button
-                  @click="handleDownloadHdpc(session.id)"
-                  :disabled="!canDownloadHdpc(session)"
-                  class="px-3 py-1 text-xs font-medium rounded-full
-                         border
-                         disabled:opacity-50 disabled:cursor-not-allowed
-                         disabled:text-gray-400 disabled:border-gray-200 disabled:bg-gray-50
-                         text-indigo-600 border-indigo-200 hover:bg-indigo-50"
-                  :title="canDownloadHdpc(session) ? 'Download .hdpc file' : 'Only the session owner can download the raw .hdpc file'"
-                >
-                  Download .hdpc
-                </button>
-
-                <button
-                  @click="handleDownloadMetadata(session.id)"
-                  :disabled="!isDownloadable(session.status)"
-                  class="px-3 py-1 text-xs font-medium rounded-full
-                         border
-                         disabled:opacity-50 disabled:cursor-not-allowed
-                         disabled:text-gray-400 disabled:border-gray-200 disabled:bg-gray-50
-                         text-blue-600 border-blue-200 hover:bg-blue-50"
-                  :title="isDownloadable(session.status) ? 'Download Zenodo metadata as JSON' : 'Metadata not available for download (session failed or is pending)'"
-                >
-                  Download JSON
-                </button>
-
+                <details class="w-full rounded-md border border-slate-200 px-3 py-1.5 text-xs text-slate-700 sm:w-auto">
+                  <summary class="cursor-pointer font-medium">Session actions</summary>
+                  <p v-if="session.publishing_context" class="mt-2 text-slate-600">
+                    {{ session.publishing_context.default_zenodo_environment === 'production' ? 'Zenodo production' : 'Zenodo Sandbox' }}
+                    · {{ formatCredentialSource(session.publishing_context.effective_credential_source) }}
+                  </p>
+                  <div class="mt-2 flex flex-wrap gap-2">
+                    <button v-if="session.permissions?.can_manage" type="button" class="session-action" @click="openGovernanceDrawer(session)">
+                      Manage Session
+                    </button>
+                    <button v-if="canDownloadSharedHdpc(session)" type="button" class="session-action"
+                      :title="session.shared_hdpc_download_policy?.message || 'Download sanitized shared export'"
+                      @click="handleDownloadSharedHdpc(session.id)">
+                      Download Shared Export
+                    </button>
+                    <button type="button" class="session-action" :disabled="!canDownloadHdpc(session)"
+                      :title="hdpcDownloadHint(session)" @click="handleDownloadHdpc(session.id)">
+                      Download .hdpc
+                    </button>
+                    <button type="button" class="session-action" :disabled="!isDownloadable(session.status)"
+                      :title="isDownloadable(session.status) ? 'Download Zenodo metadata as JSON' : 'Metadata not available for download (session failed or is pending)'"
+                      @click="handleDownloadMetadata(session.id)">
+                      Download JSON
+                    </button>
+                  </div>
+                </details>
               </div>
             </div>
           </li>
@@ -188,7 +170,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 import SessionGovernanceDrawer from '@/components/dashboard/SessionGovernanceDrawer.vue'
@@ -208,6 +190,7 @@ const loadError = ref('')
 const currentScope = ref('all')
 const governanceOpen = ref(false)
 const selectedGovernanceSession = ref(null)
+let sessionsRequest = 0
 const scopes = [
   { label: 'All', value: 'all' },
   { label: 'Personal', value: 'personal' },
@@ -228,6 +211,11 @@ const canDownloadHdpc = (session) => {
   return Boolean(session?.permissions?.can_download_hdpc) && isDownloadable(session?.status)
 }
 
+function hdpcDownloadHint(session) {
+  if (!session.permissions?.can_download_hdpc) return 'Only the session owner can download the raw .hdpc file'
+  return canDownloadHdpc(session) ? 'Download .hdpc file' : 'The project file is unavailable while this session is pending or failed.'
+}
+
 const canDownloadSharedHdpc = (session) => {
   return Boolean(session?.permissions?.can_download_shared_hdpc) && isDownloadable(session?.status)
 }
@@ -242,16 +230,16 @@ const formatCredentialSource = (source) => {
 }
 
 const loadSessions = async () => {
+  const request = ++sessionsRequest
   loading.value = true
   loadError.value = ''
   try {
     const response = await fileService.listSessions({ scope: currentScope.value })
-    sessions.value = response.data.sessions || []
+    if (request === sessionsRequest) sessions.value = response.data.sessions || []
   } catch (err) {
-    console.error('Failed to load sessions:', err)
-    loadError.value = 'Could not load your sessions. Check your connection and try again.'
+    if (request === sessionsRequest) loadError.value = 'Could not load your sessions. Check your connection and try again.'
   } finally {
-    loading.value = false
+    if (request === sessionsRequest) loading.value = false
   }
 }
 
@@ -338,4 +326,11 @@ const resumeWorkflow = (session) => {
 onMounted(() => {
   loadSessions()
 })
+onBeforeUnmount(() => { sessionsRequest++ })
 </script>
+
+<style scoped>
+.session-action {
+  @apply rounded-md border border-slate-200 px-2.5 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50;
+}
+</style>

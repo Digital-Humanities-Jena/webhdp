@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemStore } from '@/stores/system'
 import MainLayout from '@/components/layout/MainLayout.vue'
+import { linkLoginDestination, onboardingContinuation } from '@/utils/webhdpLink'
 
 const routes = [
   {
@@ -485,10 +486,11 @@ const routes = [
     ]
   },
 
-  // Fallback redirect
   {
     path: '/:pathMatch(.*)*',
-    redirect: '/login'
+    name: 'PageNotFound',
+    component: () => import('@/views/public/PageNotFoundView.vue'),
+    meta: { publicRoute: true }
   }
 ]
 
@@ -503,7 +505,6 @@ const router = createRouter({
   }
 })
 
-const loginReturnRoutes = new Set(['LinkAuthorize', 'LinkedProcessing', 'LinkedProcessingDetail', 'ModelPublication', 'ModelPublicationTutorial', 'Onboarding', 'AccountSetup'])
 const firstVisitRoutes = new Set(['Onboarding', 'ModelPublicationTutorial', 'ModelPublication', 'AccountSetup', 'AccountConfiguration', 'AccountUsage', 'InstitutionWorkspace', 'HpcResources', 'LinkAuthorize', 'ConnectedApplications', 'LinkedProcessing', 'LinkedProcessingDetail'])
 
 // Navigation guard
@@ -543,7 +544,8 @@ router.beforeEach(async (to, from, next) => {
   }
 
   if (to.meta.requiresAuth && !authStore.isAuthenticated) {
-    next(loginReturnRoutes.has(to.name) ? { path: '/login', query: { redirect: to.fullPath } } : '/login')
+    const redirect = linkLoginDestination(to.fullPath, null)
+    next(redirect ? { path: '/login', query: { redirect } } : '/login')
   } else if (to.meta.requiresAuth) {
     if (!authStore.user) {
       await authStore.fetchCurrentUser()
@@ -557,7 +559,8 @@ router.beforeEach(async (to, from, next) => {
       return
     }
     if (authStore.user?.onboarding_required && !firstVisitRoutes.has(to.name)) {
-      next('/onboarding')
+      const continuation = onboardingContinuation(to.fullPath)
+      next(continuation ? { name: 'Onboarding', query: { continue: continuation } } : '/onboarding')
       return
     }
 

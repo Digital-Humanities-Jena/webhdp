@@ -89,16 +89,25 @@ describe('ToolsLayout feature navigation', () => {
     expect(wrapper.text()).toContain('Unavailable tools')
   })
 
-  it('lands on the first tool allowed by the active deployment', async () => {
+  it('keeps the user on the tools index and gives each available destination a purpose', async () => {
     Object.assign(mocked.route, { path: '/tools', name: 'ToolsOverview' })
-    await mountToolsLayout({
+    const wrapper = await mountToolsLayout({
       native_playground: feature(false, 'Disabled in the core workflow profile'),
       pipeline_preflight: feature(false, 'Requires admin and local mode'),
       hpc_diagnostics: feature(true),
     }, { core_only: true })
 
-    expect(mocked.replace).toHaveBeenCalledOnce()
-    expect(mocked.replace).toHaveBeenCalledWith({ path: '/tools/hpc-diagnostics', query: {}, hash: '' })
+    expect(mocked.replace).not.toHaveBeenCalled()
+    const diagnostics = wrapper.get('[data-testid="tools-nav-enabled-hpc_diagnostics"]')
+    expect(diagnostics.attributes('href')).toBe('/tools/hpc-diagnostics')
+    expect(diagnostics.text()).toContain('Check the connection to the compute service.')
+  })
+
+  it('represents the local validator separately from pipeline preflight', async () => {
+    Object.assign(mocked.route, { path: '/tools', name: 'ToolsOverview' })
+    const wrapper = await mountToolsLayout({ pipeline_preflight: feature(false), msf_validator_local: feature(true) })
+    expect(wrapper.get('[data-testid="tools-nav-enabled-msf_validator_local"]').attributes('href')).toBe('/tools/msf-validator-local')
+    expect(wrapper.find('[data-testid="tools-nav-enabled-pipeline_preflight"]').exists()).toBe(false)
   })
 
   it('shows an empty state when the account has no available tools', async () => {

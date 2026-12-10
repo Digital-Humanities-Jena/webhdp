@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-screen bg-gray-50">
+  <div class="flex min-h-screen flex-col bg-gray-50">
     <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-white focus:p-3 focus:text-indigo-700">Skip to content</a>
     <nav v-if="publicationOnly" id="webhdp-primary-navigation" aria-label="Main navigation" class="border-b border-gray-200 bg-white">
       <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
@@ -30,6 +30,7 @@
               {{ roleLabel }}
             </span>
             <router-link
+              v-if="route.path !== '/onboarding'"
               to="/workflow/upload"
               class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
             >
@@ -44,13 +45,6 @@
                 {{ formatTimestamp(versionInfo.timestamp) }}
               </span>
             </div>
-            <router-link
-              to="/issues/report"
-              class="rounded-md border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100 hover:text-rose-900"
-              @click.prevent="handleReportIssue"
-            >
-              Report Issue
-            </router-link>
             <router-link
               to="/account/configuration"
               class="rounded-md border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:border-gray-300 hover:bg-gray-50 hover:text-gray-900"
@@ -70,35 +64,36 @@
           </div>
         </div>
 
-        <div class="pb-3">
-          <div class="flex items-center gap-1.5 overflow-x-auto">
-            <router-link
-              v-for="item in navigationItems"
-              :key="item.to"
-              :to="item.to"
-              custom
-              v-slot="{ href, navigate, isActive }"
-            >
-              <a
-                :href="href"
-                :aria-current="isActive || isRouteActive(item.to) ? 'page' : undefined"
-                @click="navigate"
-                :class="[
-                  'whitespace-nowrap rounded-md border px-3 py-1.5 text-xs font-medium transition-colors',
-                  isActive || isRouteActive(item.to)
-                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                    : 'border-transparent bg-gray-100 text-gray-700 hover:border-gray-200 hover:bg-white hover:text-gray-900'
-                ]"
-              >
-                {{ item.label }}
-              </a>
-            </router-link>
-          </div>
+        <div class="relative flex flex-wrap items-center gap-1 pb-2 sm:gap-2">
+          <router-link v-for="item in primaryItems" :key="item.to" :to="item.to"
+            :aria-current="isRouteActive(item.to) ? 'page' : undefined"
+            class="rounded-md px-1.5 py-2 text-sm font-medium hover:bg-slate-100 focus-visible:outline-indigo-600 sm:px-2.5"
+            :class="isRouteActive(item.to) ? 'bg-indigo-50 text-indigo-800' : 'text-slate-700'">
+            {{ item.label }}
+          </router-link>
+          <details ref="moreMenu" class="sm:ml-auto" @keydown.esc.stop="closeMore(true)">
+            <summary ref="moreToggle" class="flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-indigo-600 sm:px-2.5 [&::-webkit-details-marker]:hidden">
+              More <ChevronDownIcon class="h-4 w-4" aria-hidden="true" />
+            </summary>
+            <div class="absolute inset-x-0 top-full max-h-[60dvh] overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-lg sm:left-auto sm:w-80" aria-label="More destinations">
+              <section v-for="group in navigationGroups" :key="group.label" class="border-b border-slate-100 px-1 py-2 last:border-b-0">
+                <h2 class="px-2 text-xs font-semibold text-slate-500">{{ group.label }}</h2>
+                <router-link v-for="item in group.items" :key="item.to" :to="item.to"
+                  :aria-current="isRouteActive(item.to) ? 'page' : undefined" @click="closeMore()"
+                  class="block rounded-md px-2 py-2 text-sm hover:bg-indigo-50 focus-visible:outline-indigo-600"
+                  :class="isRouteActive(item.to) ? 'font-semibold text-indigo-800' : 'text-slate-700'">
+                  {{ item.label }}
+                </router-link>
+                <a v-if="group.reportIssue" href="/issues/report" @click="handleReportIssue"
+                  class="block rounded-md px-2 py-2 text-sm text-slate-700 hover:bg-indigo-50 focus-visible:outline-indigo-600">Report Issue</a>
+              </section>
+            </div>
+          </details>
         </div>
       </div>
     </nav>
 
-    <main id="main-content" tabindex="-1">
+    <main id="main-content" tabindex="-1" class="flex-1">
       <router-view :key="route.path" />
     </main>
 
@@ -114,6 +109,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemStore } from '@/stores/system'
 import { useNotificationStore } from '@/stores/notifications'
+import api from '@/services/api'
+import { ChevronDownIcon } from '@heroicons/vue/24/outline'
 import { buildIssueDraftContext, saveIssueDraftContext } from '@/utils/issueDraft'
 import NotificationBell from '@/components/layout/NotificationBell.vue'
 import LegalLinks from '@/components/legal/LegalLinks.vue'
@@ -124,23 +121,18 @@ const authStore = useAuthStore()
 const systemStore = useSystemStore()
 const notificationStore = useNotificationStore()
 const versionInfo = ref(null)
+const moreMenu = ref(null)
+const moreToggle = ref(null)
 const publicationOnly = computed(() => Boolean(authStore.user?.model_publication_only))
-
-const API_URL = import.meta.env.VITE_API_URL || '/api/v1'
 
 const fetchVersion = async () => {
   try {
-    const response = await fetch(`${API_URL}/admin/version`, {
-      headers: {
-        'Authorization': `Bearer ${authStore.token}`
-      }
-    })
-    const result = await response.json()
+    const result = await api.get('/admin/version', { suppressGlobalError: true })
     if (result.success) {
       versionInfo.value = result.data
     }
-  } catch (error) {
-    console.error('Failed to fetch version:', error)
+  } catch {
+    versionInfo.value = null
   }
 }
 
@@ -168,67 +160,73 @@ const roleLabel = computed(() => {
   return 'User'
 })
 
-const navigationItems = computed(() => {
-  const items = [
-    { label: 'Dashboard', to: '/dashboard' },
-    ...(role.value === 'user' || authStore.user?.onboarding_required ? [{ label: 'Getting started', to: '/onboarding' }] : []),
-    { label: 'Publish a 3D model', to: '/model-publication' },
-    { label: 'Uploads', to: '/uploads' },
-    { label: 'Submissions', to: '/submissions' },
-    { label: 'Issues', to: '/issues' },
-    { label: 'Records Explorer', to: '/records/explorer' },
-    { label: 'Datasets', to: '/datasets' },
-    { label: 'HPC Access', to: '/hpc-resources' },
-    { label: 'Linked processing', to: '/link/jobs' },
-    { label: 'Connected Apps', to: '/account/connected-apps' },
-    { label: 'Tools', to: '/tools' },
-    { label: 'Docs', to: '/docs' }
+const primaryItems = [
+  { label: 'Dashboard', to: '/dashboard' },
+  { label: 'Uploads', to: '/uploads' },
+  { label: 'Submissions', to: '/submissions' },
+  { label: 'Guides', to: '/docs/workshop-workflows' }
+]
+
+const navigationGroups = computed(() => {
+  const isAdmin = role.value === 'admin'
+  const canReview = isAdmin || role.value === 'moderator'
+  const isDeveloper = canReview || authStore.hasCapability('developer_access') || authStore.hasGroup('developer')
+  const groups = [
+    { label: 'Workflows', items: [
+      { label: 'Getting started', to: '/onboarding' },
+      { label: 'Practice with a 3D model', to: '/tutorial/3d' },
+      { label: 'Prepare a 3D Sandbox draft', to: '/model-publication' },
+      { label: 'Records Explorer', to: '/records/explorer' },
+      { label: 'Datasets', to: '/datasets', extended: true }
+    ] },
+    { label: 'Workspace tools', items: [
+      { label: 'Tools', to: '/tools' },
+      { label: 'HPC access', to: '/hpc-resources' },
+      { label: 'Linked processing', to: '/link/jobs' },
+      { label: 'Connected apps', to: '/account/connected-apps' },
+      ...((authStore.institutions?.length || isAdmin) ? [{ label: 'Institutions', to: '/account/institutions', extended: true }] : [])
+    ] },
+    { label: 'Administration', items: [
+      ...(canReview ? [{ label: isAdmin ? 'Admin Panel' : 'Review Panel', to: '/admin/dashboard' }] : []),
+      ...(isAdmin ? [
+        { label: 'Initial setup', to: '/admin/setup', extended: true },
+        { label: 'Session monitoring', to: '/admin/session-monitoring', extended: true },
+        { label: 'HPC administration', to: '/admin/hpc-access', extended: true },
+        { label: 'WebHDP-Link', to: '/admin/webhdp-link' },
+        { label: 'Settings', to: '/settings', extended: true }
+      ] : []),
+      ...(isDeveloper ? [{ label: 'Developer', to: '/developer', extended: true }] : [])
+    ] },
+    { label: 'Help', reportIssue: !systemStore.coreOnly, items: [
+      { label: 'All documentation', to: '/docs' },
+      { label: 'Issues', to: '/issues', extended: true }
+    ] }
   ]
-
-  if ((authStore.institutions?.length || 0) > 0 || role.value === 'admin') {
-    items.push({ label: 'Institutions', to: '/account/institutions' })
-  }
-
-  if (role.value === 'admin' || role.value === 'moderator') {
-    items.push({
-      label: role.value === 'admin' ? 'Admin Panel' : 'Review Panel',
-      to: '/admin/dashboard'
-    })
-  }
-  if (role.value === 'admin') {
-    items.push({ label: 'Initial Setup', to: '/admin/setup' })
-    items.push({ label: 'Sessions', to: '/admin/session-monitoring' })
-    items.push({ label: 'HPC Admin', to: '/admin/hpc-access' })
-    items.push({ label: 'WebHDP-Link', to: '/admin/webhdp-link' })
-    items.push({ label: 'Settings', to: '/settings' })
-  }
-  if (
-    role.value === 'admin' ||
-    role.value === 'moderator' ||
-    authStore.hasCapability('developer_access') ||
-    authStore.hasGroup('developer')
-  ) {
-    items.push({ label: 'Developer', to: '/developer' })
-  }
-  if (systemStore.coreOnly) {
-    const corePaths = new Set(["/onboarding", "/model-publication", "/dashboard", "/uploads", "/submissions", "/records/explorer", "/hpc-resources", "/tools", "/docs", "/admin/dashboard", "/account/connected-apps", "/admin/webhdp-link", "/link/jobs"])
-    return items.filter((item) => corePaths.has(item.to))
-  }
-  return items
+  return groups.map(group => ({
+    ...group,
+    items: group.items.filter(item => !systemStore.coreOnly || !item.extended)
+  })).filter(group => group.items.length)
 })
 
 const isRouteActive = (targetPath) => {
   if (!targetPath) return false
-  if (targetPath === '/tools') return route.path.startsWith('/tools')
-  if (targetPath === '/link/jobs') return route.path === '/link/jobs' || route.path.startsWith('/link/jobs/')
-  if (targetPath === '/settings') return route.path.startsWith('/settings')
-  if (targetPath === '/docs') return route.path === '/docs' || route.path.startsWith('/docs/')
-  if (targetPath === '/admin/setup') return route.path === '/admin/setup'
+  if (targetPath === '/docs/workshop-workflows') return route.path.startsWith('/docs/')
   if (targetPath === '/admin/dashboard') return route.path === '/admin/dashboard' || route.path.startsWith('/admin/review')
-  return route.path === targetPath
+  return route.path === targetPath || route.path.startsWith(`${targetPath}/`)
+}
+
+function closeMore(restoreFocus = false) {
+  if (!moreMenu.value?.open) return
+  moreMenu.value.open = false
+  if (restoreFocus) moreToggle.value?.focus()
+}
+
+function closeMoreOnOutsideClick(event) {
+  if (!moreMenu.value?.contains(event.target)) closeMore()
 }
 
 onMounted(() => {
+  document.addEventListener('pointerdown', closeMoreOnOutsideClick)
   if (authStore.user?.role === 'admin') {
     fetchVersion()
   }
@@ -238,9 +236,11 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', closeMoreOnOutsideClick)
   notificationStore.stopPolling()
 })
 
+watch(() => route.fullPath, () => closeMore())
 watch(
   () => authStore.user?.role,
   (nextRole) => {
@@ -267,7 +267,9 @@ const handleLogout = () => {
   router.push('/login')
 }
 
-const handleReportIssue = () => {
+const handleReportIssue = (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0) return
+  event.preventDefault()
   saveIssueDraftContext(buildIssueDraftContext({ route, user: authStore.user }))
   router.push('/issues/report')
 }

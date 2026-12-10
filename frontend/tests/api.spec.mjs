@@ -177,6 +177,7 @@ describe('api service interceptors', () => {
   it.each([
     ['/link/jobs/run-123', '?tab=results', '/login?redirect=%2Flink%2Fjobs%2Frun-123%3Ftab%3Dresults'],
     ['/link/authorize', '?client_id=photo&state=opaque', '/login?redirect=%2Flink%2Fauthorize%3Fclient_id%3Dphoto%26state%3Dopaque'],
+    ['/workflow/edm-selection', '?sessionId=42&resume=workflow&other=unused', '/login?redirect=%2Fworkflow%2Fedm-selection%3FsessionId%3D42%26resume%3Dworkflow'],
     ['//outside.example/link/jobs', '', '/login'],
     ['/login', '?redirect=%2Flink%2Fjobs', '/login'],
   ])('preserves only the safe signed-in destination on default 401 redirect (%s)', async (pathname, search, expected) => {

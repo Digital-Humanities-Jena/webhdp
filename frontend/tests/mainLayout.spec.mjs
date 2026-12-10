@@ -32,6 +32,7 @@ const mocked = vi.hoisted(() => ({
     buildIssueDraftContext: vi.fn(() => ({ route: '/dashboard' })),
     saveIssueDraftContext: vi.fn(),
   },
+  api: { get: vi.fn() },
 }))
 
 vi.mock('vue-router', async () => {
@@ -56,6 +57,7 @@ vi.mock('@/stores/notifications', () => ({
 }))
 
 vi.mock('@/utils/issueDraft', () => mocked.issueDraft)
+vi.mock('@/services/api', () => ({ default: mocked.api }))
 
 import MainLayout from '../src/components/layout/MainLayout.vue'
 
@@ -69,14 +71,12 @@ describe('MainLayout', () => {
     mocked.issueDraft.buildIssueDraftContext.mockClear()
     mocked.issueDraft.saveIssueDraftContext.mockClear()
     mocked.route.path = '/dashboard'
-    global.fetch = vi.fn().mockResolvedValue({
-      json: vi.fn().mockResolvedValue({
-        success: true,
-        data: {
-          version: '1.2.3',
-          timestamp: '2026-04-10T09:00:00Z',
-        },
-      }),
+    mocked.api.get.mockResolvedValue({
+      success: true,
+      data: {
+        version: '1.2.3',
+        timestamp: '2026-04-10T09:00:00Z',
+      },
     })
   })
 
@@ -91,11 +91,7 @@ describe('MainLayout', () => {
     })
     await flushPromises()
 
-    expect(global.fetch).toHaveBeenCalledWith('/api/v1/admin/version', {
-      headers: {
-        Authorization: 'Bearer token',
-      },
-    })
+    expect(mocked.api.get).toHaveBeenCalledWith('/admin/version', { suppressGlobalError: true })
     expect(wrapper.text()).toContain('Admin')
     expect(wrapper.text()).toContain('Settings')
     expect(wrapper.text()).toContain('Admin Panel')

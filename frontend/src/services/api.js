@@ -7,8 +7,9 @@ const RAW_API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000'
 
 function defaultRedirectToLogin() {
   const current = window.location.pathname + window.location.search
-  window.location.href = linkLoginDestination(current) === current
-    ? `/login?redirect=${encodeURIComponent(current)}`
+  const destination = linkLoginDestination(current, null)
+  window.location.href = destination
+    ? `/login?redirect=${encodeURIComponent(destination)}`
     : '/login'
 }
 

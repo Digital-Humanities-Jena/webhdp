@@ -1,10 +1,10 @@
 <template>
-  <div class="min-h-screen bg-gray-50">
+  <div>
     <div class="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
       <header>
         <h1 ref="pageHeading" tabindex="-1" class="text-3xl font-semibold text-gray-900 focus:outline-none">Get started with WebHDP</h1>
         <p class="mt-2 max-w-2xl text-sm leading-relaxed text-gray-700">
-          WebHDP helps you prepare cultural heritage files, describe them, and run processing workflows.
+          Try a sample first or start a session with the files you want to prepare.
         </p>
       </header>
 
@@ -31,42 +31,39 @@
           <button v-if="stepIndex < tourSteps.length - 1" type="button" class="primary-action" @click="showStep(stepIndex + 1)">Next</button>
           <button v-else type="button" :disabled="saving" class="primary-action" @click="completeTour">{{ saving ? 'Saving…' : 'Finish tour' }}</button>
           <button type="button" :disabled="saving" class="secondary-action" @click="pauseTour">Pause tour</button>
-          <button v-if="onboardingRequired" type="button" :disabled="saving" class="secondary-action" @click="enterWorkspace('/dashboard')">Skip for now</button>
+          <button v-if="onboardingRequired" type="button" :disabled="saving" class="secondary-action" @click="enterWorkspace(continuation || '/dashboard')">Skip for now</button>
         </div>
         <p v-if="saveError" class="mt-3 text-sm text-rose-700" role="alert">{{ saveError }}</p>
       </section>
 
       <div v-else class="space-y-6">
         <p v-if="tourFinished" role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">Tour complete. Try the sample workflow to see the steps in action.</p>
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <section class="flex flex-col items-start rounded-xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="intro-tour-title">
-            <h2 id="intro-tour-title" class="text-lg font-semibold text-gray-900">Learn how WebHDP works</h2>
-            <p class="mt-2 flex-1 text-sm leading-relaxed text-gray-700">A short tour of uploads, metadata, processing, and where to find your results.</p>
-            <button ref="tourButton" type="button" class="primary-action mt-5" @click="showStep(savedStep ?? 0)">{{ tourButtonLabel }}</button>
-          </section>
-          <section class="flex flex-col items-start rounded-xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="sample-tutorial-title">
+        <section v-if="continuation && continuation !== '/workflow/upload'" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3" aria-label="Continue your original task">
+          <p class="text-sm text-indigo-950">You can continue to the page you opened before sign-in.</p>
+          <button type="button" :disabled="saving" class="primary-action" @click="enterWorkspace(continuation)">Continue to your page</button>
+        </section>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <section class="flex flex-col items-start rounded-xl border border-indigo-200 bg-indigo-50 p-5 sm:p-6" aria-labelledby="sample-tutorial-title">
             <h2 id="sample-tutorial-title" class="text-lg font-semibold text-gray-900">Try a 3D asset tutorial</h2>
-            <p class="mt-2 flex-1 text-sm leading-relaxed text-gray-700">Use a sample model to check its metadata, run a pipeline, and download the results. You can repeat the tutorial at any time.</p>
+            <p class="mt-2 flex-1 text-sm leading-relaxed text-gray-700">Prepare a sample model and download its GLB. The tutorial is ready to try without a Zenodo key or a compute reservation.</p>
             <router-link to="/tutorial/3d" class="primary-action mt-5">Start 3D tutorial</router-link>
           </section>
-          <section class="flex flex-col items-start rounded-xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="account-setup-title">
-            <h2 id="account-setup-title" class="text-lg font-semibold text-gray-900">Set up your account</h2>
-            <p class="mt-2 flex-1 text-sm leading-relaxed text-gray-700">Connect Zenodo, join an institution workspace, or request computing access. Use the steps that fit your work.</p>
-            <router-link to="/account/setup" class="secondary-action mt-5">Open account setup</router-link>
+          <section class="flex flex-col items-start rounded-xl border border-gray-200 bg-white p-5 sm:p-6" aria-labelledby="own-workspace-title">
+            <h2 id="own-workspace-title" class="text-lg font-semibold text-gray-900">Work with your own files</h2>
+            <p class="mt-2 flex-1 text-sm leading-relaxed text-gray-700">Upload a single file or start a batch with a ZIP and a metadata spreadsheet.</p>
+            <button type="button" :disabled="saving" class="secondary-action mt-5" @click="enterWorkspace('/workflow/upload')">Continue to upload</button>
           </section>
         </div>
-
-        <section aria-labelledby="own-workspace-title" class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
-          <h2 id="own-workspace-title" class="text-lg font-semibold text-gray-900">Work with your own files</h2>
-          <p class="mt-2 text-sm text-gray-700">Start a new upload or open your dashboard to find existing work.</p>
-          <div class="mt-4 flex flex-wrap items-center gap-3">
-            <button type="button" :disabled="saving" class="primary-action" @click="enterWorkspace('/workflow/upload')">Continue to upload</button>
-            <button type="button" :disabled="saving" class="secondary-action" @click="enterWorkspace('/dashboard')">{{ onboardingRequired ? 'Skip for now' : 'Go to dashboard' }}</button>
-            <router-link to="/docs/workshop-workflows" class="secondary-action">Browse workflow guides</router-link>
+        <section aria-labelledby="help-title" class="border-t border-slate-200 pt-4">
+          <h2 id="help-title" class="text-sm font-semibold text-slate-900">Help and optional setup</h2>
+          <div class="mt-1 flex flex-wrap gap-x-5 gap-y-1">
+            <button ref="tourButton" type="button" class="help-action" @click="showStep(savedStep ?? 0)">{{ tourButtonLabel }}</button>
+            <router-link to="/docs/workshop-workflows" class="help-action">Browse workflow guides</router-link>
+            <router-link to="/account/setup" class="help-action">Open account setup</router-link>
+            <button type="button" :disabled="saving" class="help-action" @click="enterWorkspace('/dashboard')">{{ onboardingRequired ? 'Skip for now' : 'Go to dashboard' }}</button>
           </div>
-          <p v-if="saveError" class="mt-3 text-sm text-rose-700" role="alert">{{ saveError }}</p>
         </section>
-
+        <p v-if="saveError" class="text-sm text-rose-700" role="alert">{{ saveError }}</p>
       </div>
     </div>
   </div>
@@ -76,6 +73,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { onboardingContinuation } from '@/utils/webhdpLink'
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -127,6 +125,7 @@ const tourSteps = [
 
 const currentStep = computed(() => tourSteps[stepIndex.value])
 const onboardingRequired = computed(() => Boolean(authStore.user?.onboarding_required))
+const continuation = computed(() => onboardingContinuation(route.query.continue))
 const tourKey = computed(() => authStore.user?.id ? `webhdp:intro-tour:v1:${authStore.user.id}` : '')
 const tourButtonLabel = computed(() => {
   if (savedStep.value !== null) return 'Continue the tour'
@@ -226,5 +225,8 @@ async function enterWorkspace(destination) {
 
 .secondary-action {
   @apply inline-flex min-h-11 items-center rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-60;
+}
+.help-action {
+  @apply min-h-11 inline-flex items-center text-sm font-medium text-indigo-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-60;
 }
 </style>

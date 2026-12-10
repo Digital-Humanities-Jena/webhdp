@@ -4,11 +4,10 @@
       <div class="mb-8">
         <h1 class="text-3xl font-bold text-gray-900">Upload Files</h1>
         <p class="mt-2 max-w-3xl text-gray-600">
-          Upload one self-contained file, or use a batch for datasets and models with separate textures.
+          Choose how WebHDP should read your files and metadata.
         </p>
         <div class="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm font-semibold text-indigo-700">
           <router-link to="/tutorial/3d" class="underline underline-offset-4 hover:text-indigo-900">Try the 3D tutorial</router-link>
-          <router-link to="/model-publication" class="underline underline-offset-4 hover:text-indigo-900">Prepare a 3D model and create a Zenodo Sandbox draft</router-link>
           <router-link to="/account/usage" class="underline underline-offset-4 hover:text-indigo-900">Your upload limits</router-link>
         </div>
       </div>
@@ -25,9 +24,6 @@
           <legend class="sr-only">Upload source and workspace</legend>
         <div class="mb-6">
           <h2 class="text-lg font-semibold text-gray-900">How are your files organized?</h2>
-          <p class="mt-1 text-sm text-gray-600">
-            Use a single-file upload for a self-contained model or image. Use a batch for multiple assets or a model with separate texture files.
-          </p>
         </div>
 
         <div class="grid gap-4 md:grid-cols-2 mb-6">
@@ -42,23 +38,8 @@
                 : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50'
             ]"
           >
-            <div class="flex items-start justify-between gap-4">
-              <div>
-                <p class="text-base font-semibold" :class="uploadMode === 'file' ? 'text-indigo-950' : 'text-gray-900'">
-                  Direct file upload
-                </p>
-                <p class="mt-1 text-sm" :class="uploadMode === 'file' ? 'text-indigo-900' : 'text-gray-600'">
-                  One self-contained model or image, such as a GLB or JPG. Add its description in the next steps.
-                </p>
-                <p class="mt-3 text-xs uppercase tracking-wide" :class="uploadMode === 'file' ? 'text-indigo-700' : 'text-gray-500'">
-                  Input: one file
-                </p>
-              </div>
-              <span class="rounded-full px-2.5 py-1 text-xs font-semibold"
-                :class="uploadMode === 'file' ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700'">
-                Single file
-              </span>
-            </div>
+            <p class="text-base font-semibold text-slate-900">Direct file upload</p>
+            <p class="mt-1 text-sm text-slate-600">Choose one file, such as a GLB, image, audio file, or component ZIP. Add its description in the next steps.</p>
           </button>
           <button
             @click="selectUploadPath('directory')"
@@ -71,51 +52,15 @@
                 : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50'
             ]"
           >
-            <div class="flex items-start justify-between gap-4">
-              <div>
-                <p class="text-base font-semibold" :class="uploadMode === 'directory' ? 'text-indigo-950' : 'text-gray-900'">
-                  Batch upload with spreadsheet
-                </p>
-                <p class="mt-1 text-sm" :class="uploadMode === 'directory' ? 'text-indigo-900' : 'text-gray-600'">
-                  Multiple models or files with textures. Include a metadata spreadsheet (MSF) to describe each model.
-                </p>
-                <p class="mt-3 text-xs uppercase tracking-wide" :class="uploadMode === 'directory' ? 'text-indigo-700' : 'text-gray-500'">
-                  Input: ZIP + MSF or mounted folder + MSF
-                </p>
-              </div>
-              <span class="rounded-full px-2.5 py-1 text-xs font-semibold"
-                :class="uploadMode === 'directory' ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700'">
-                Batch
-              </span>
-            </div>
+            <p class="text-base font-semibold text-slate-900">Batch upload with spreadsheet</p>
+            <p class="mt-1 text-sm text-slate-600">Choose this for multiple assets or a model with separate textures. Attach a metadata spreadsheet (MSF) to match the files to their descriptions.</p>
           </button>
-        </div>
-
-        <div v-if="uploadMode === 'directory'" class="mb-6 rounded-xl border border-gray-200 bg-gray-50 px-4 py-4">
-          <div class="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <p class="text-sm font-semibold text-gray-900">{{ uploadPathSummary.title }}</p>
-              <p class="mt-1 text-sm text-gray-600">{{ uploadPathSummary.description }}</p>
-            </div>
-            <span
-              v-if="uploadMode === 'directory' && storageStatus?.mode"
-              class="inline-flex rounded-full px-2.5 py-1 text-xs font-medium"
-              :class="{
-                'bg-green-100 text-green-800': storageStatus.mode === 'pure_cloud',
-                'bg-blue-100 text-blue-800': storageStatus.mode === 'cloud_backup',
-                'bg-gray-100 text-gray-800': storageStatus.mode === 'server_only',
-                'bg-indigo-100 text-indigo-800': storageStatus.mode === 'local'
-              }"
-            >
-              {{ formatStorageMode(storageStatus.mode) }}
-            </span>
-          </div>
         </div>
 
         <details v-if="uploadMode === 'directory'" class="mb-6 rounded-xl border border-indigo-100 bg-indigo-50 p-4">
           <summary class="cursor-pointer text-sm font-semibold text-indigo-900">How to prepare a batch</summary>
           <div class="mt-3 space-y-3 text-sm text-gray-700">
-            <p>Keep each model with its materials and textures. Use unique model filenames so spreadsheet rows match unambiguously.</p>
+            <p>Keep each model with its materials and textures. Enter the path from the ZIP root in each spreadsheet row and upload the spreadsheet as a separate file.</p>
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
                 <p class="font-semibold">Example ZIP contents</p>
@@ -310,7 +255,7 @@ textures/albedo.jpg</pre>
         <div v-else>
           <div class="space-y-6">
             <!-- Loading Indicator -->
-            <div v-if="isConnecting" class="rounded-md bg-blue-50 p-4 mb-4">
+            <div v-if="isConnecting" role="status" class="rounded-md bg-blue-50 p-4 mb-4">
               <div class="flex">
                 <div class="flex-shrink-0">
                   <svg class="h-5 w-5 text-blue-400 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -319,14 +264,14 @@ textures/albedo.jpg</pre>
                   </svg>
                 </div>
                 <div class="ml-3">
-                  <h3 class="text-sm font-medium text-blue-800">Connecting to cloud storage services...</h3>
+                  <p class="text-sm font-medium text-blue-800">Checking the available storage…</p>
                 </div>
               </div>
             </div>
 
             <!-- Storage Status Indicator -->
-            <div v-else-if="storageStatus" class="rounded-md p-4" :class="storageStatus.available ? 'bg-green-50' : 'bg-red-50'">
-              <div class="flex items-center justify-between">
+            <div v-else-if="storageStatus" class="rounded-md p-4" :class="storageStatus.available ? 'bg-slate-50' : 'bg-amber-50'">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center">
                   <svg v-if="storageStatus.available" class="h-5 w-5 text-green-500 mr-2" fill="currentColor" viewBox="0 0 20 20">
                     <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/>
@@ -334,13 +279,15 @@ textures/albedo.jpg</pre>
                   <svg v-else class="h-5 w-5 text-red-500 mr-2" fill="currentColor" viewBox="0 0 20 20">
                     <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/>
                   </svg>
-                  <div>
+                  <div v-if="storageStatus.available">
                     <span :class="storageStatus.available ? 'text-green-800' : 'text-red-800'" class="text-sm font-medium">
                       {{ formatStorageType(storageStatus.type) }}
                     </span>
                     <span class="text-sm text-gray-600 ml-2">{{ storageStatus.message }}</span>
                   </div>
+                  <p v-else class="text-sm text-amber-900" role="alert">{{ storageStatus.message }}</p>
                 </div>
+                  <button v-if="!storageStatus.available" type="button" class="text-sm font-medium text-indigo-700 underline" @click="fetchStorageStatus">Check storage again</button>
                   <span v-if="storageStatus.mode" class="px-2 py-1 text-xs font-medium rounded-full"
                     :class="{
                       'bg-green-100 text-green-800': storageStatus.mode === 'pure_cloud',
@@ -356,7 +303,7 @@ textures/albedo.jpg</pre>
             <!-- ZIP File Upload (Hidden in Local Mode) -->
             <div v-if="storageStatus?.mode !== 'local'">
               <label class="block text-sm font-medium text-gray-700 mb-2">
-                Model Files (ZIP) <span class="text-red-500">*</span>
+                Source files (ZIP) <span class="text-red-500">*</span>
               </label>
 
               <!-- ZIP Upload Zone -->
@@ -373,7 +320,7 @@ textures/albedo.jpg</pre>
                 <input
                   ref="zipFileInput"
                   data-testid="upload-zip-input"
-                  aria-label="Model files ZIP"
+                  aria-label="Source files ZIP"
                   type="file"
                   class="sr-only"
                   @click.stop
@@ -388,7 +335,7 @@ textures/albedo.jpg</pre>
                   <p class="text-sm text-gray-600">
                     <span class="text-indigo-600 font-medium">Click to select</span> or drag and drop
                   </p>
-                  <p class="text-xs text-gray-500">ZIP file containing your 3D model files</p>
+                  <p class="text-xs text-gray-500">Include the source files and any dependencies they reference.</p>
                 </div>
 
                 <div v-else class="flex items-center justify-center space-x-3">
@@ -764,7 +711,7 @@ textures/albedo.jpg</pre>
                   <p class="text-sm text-gray-600">
                     <span class="text-indigo-600 font-medium">Click to select</span> or drag and drop
                   </p>
-                  <p class="text-xs text-gray-500">Excel (.xlsx) or CSV files only</p>
+                  <p class="text-xs text-gray-500">Excel (.xlsx or .xls) or CSV</p>
                 </div>
 
                 <div v-else class="flex items-center justify-center space-x-3">
@@ -1408,11 +1355,12 @@ const recoverDirectorySubmission = async (submitToken) => {
 
 // Fetch storage status when switching to directory mode
 const fetchStorageStatus = async () => {
+  if (isConnecting.value) return
   isConnecting.value = true
   try {
-    const response = await api.get('/admin/storage-status')
+    const response = await api.get('/admin/storage-status', { suppressGlobalError: true })
     storageStatus.value = {
-      available: response.data.active_storage !== null,
+      available: Boolean(response.data.active_storage),
       type: response.data.active_storage,
       mode: response.data.config?.storage_mode,
       message: response.data.active_message
@@ -1595,28 +1543,6 @@ const selectUploadPath = (mode) => {
     resetRecordResolutionAnalysis()
   }
 }
-
-const uploadPathSummary = computed(() => {
-  if (uploadMode.value === 'file') {
-    return {
-      title: 'Manual upload path',
-      description: 'Upload one file directly, then continue to file review. No MSF validation is required in this path.',
-    }
-  }
-
-  if (storageStatus.value?.mode === 'local') {
-    const localLabel = isWorkstationLocalDeployment.value ? 'local folder' : 'server/HPC directory'
-    return {
-      title: `${localLabel.charAt(0).toUpperCase()}${localLabel.slice(1)} scan path`,
-      description: `Choose an MSF and a ${localLabel}. The system runs a local preflight first, then opens guided MSF repair before the real scan starts.`,
-    }
-  }
-
-  return {
-    title: 'ZIP + MSF validation path',
-    description: 'Upload a ZIP with model files and a matching MSF. Validate them together before entering the batch workflow.',
-  }
-})
 
 const uploadStepHint = computed(() => {
   if (uploadMode.value === 'file') {
@@ -2084,18 +2010,17 @@ const formatFileSize = (bytes) => {
 // ZIP File Handlers
 const handleZipFileSelect = (event) => {
   const file = event.target.files[0]
-  if (file) {
-    setZipFile(file)
-  }
+  event.target.value = ''
+  if (file) setZipFile(file)
 }
 
 const handleZipDrop = (event) => {
+  isZipDragging.value = false
   if (uploading.value || validatingMsf.value) return
   if (event.dataTransfer.files.length > 1) {
     error.value = 'Choose one file for this field. No files were changed.'
     return
   }
-  isZipDragging.value = false
   const file = event.dataTransfer.files[0]
   if (file) {
     setZipFile(file)
@@ -2106,6 +2031,10 @@ const setZipFile = (file) => {
   if (uploading.value || validatingMsf.value) return
   if (!file.name.toLowerCase().endsWith('.zip')) {
     error.value = 'Invalid file type. Please select a ZIP file.'
+    return
+  }
+  if (file.size === 0) {
+    error.value = 'The ZIP is empty. Choose a non-empty ZIP file.'
     return
   }
   zipFile.value = file
@@ -2126,18 +2055,19 @@ const removeZipFile = () => {
 // MSF File Handlers
 const handleMsfFileSelect = async (event) => {
   const file = event.target.files[0]
+  event.target.value = ''
   if (file) {
     await setMsfFile(file)
   }
 }
 
 const handleMsfDrop = async (event) => {
+  isMsfDragging.value = false
   if (uploading.value || validatingMsf.value) return
   if (event.dataTransfer.files.length > 1) {
     error.value = 'Choose one file for this field. No files were changed.'
     return
   }
-  isMsfDragging.value = false
   const file = event.dataTransfer.files[0]
   if (file) {
     await setMsfFile(file)
@@ -2148,7 +2078,11 @@ const setMsfFile = async (file) => {
   if (uploading.value || validatingMsf.value) return
   const ext = file.name.split('.').pop().toLowerCase()
   if (!['xlsx', 'xls', 'csv'].includes(ext)) {
-    error.value = 'Invalid file type. Please select an Excel (.xlsx) or CSV file.'
+    error.value = 'Choose an Excel (.xlsx or .xls) or CSV file.'
+    return
+  }
+  if (file.size === 0) {
+    error.value = 'The spreadsheet is empty. Choose a non-empty metadata file.'
     return
   }
 

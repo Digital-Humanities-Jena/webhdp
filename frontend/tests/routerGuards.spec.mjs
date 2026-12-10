@@ -40,7 +40,7 @@ describe('router pipeline author guard', () => {
     const authStore = useAuthStore()
     authStore.logout()
 
-    await navigateTo('/login')
+    await navigateTo('/credits')
   })
 
   it('redirects unauthenticated users away from protected routes', async () => {
@@ -82,7 +82,8 @@ describe('router pipeline author guard', () => {
 
     const route = await navigateTo('/workflow/upload')
 
-    expect(route.fullPath).toBe('/onboarding')
+    expect(route.name).toBe('Onboarding')
+    expect(route.query.continue).toBe('/workflow/upload')
   })
 
   it('keeps first-visit links through sign-in and allows setup and practice before completing onboarding', async () => {
@@ -104,6 +105,18 @@ describe('router pipeline author guard', () => {
     const route = await navigateTo('/profiles/users/ada-curator')
 
     expect(route.fullPath).toBe('/login')
+  })
+
+  it('resumes saved workflow links and strips unrelated query parameters', async () => {
+    const route = await navigateTo('/workflow/edm-selection?sessionId=22&resume=workflow&other=unused')
+    expect(route.name).toBe('Login')
+    expect(route.query.redirect).toBe('/workflow/edm-selection?sessionId=22&resume=workflow')
+  })
+
+  it('keeps an unknown page address and offers recovery without a login redirect', async () => {
+    const route = await navigateTo('/guide-that-was-moved')
+    expect(route.name).toBe('PageNotFound')
+    expect(route.path).toBe('/guide-that-was-moved')
   })
 
   it('redirects to setup when the system is not initialized', async () => {

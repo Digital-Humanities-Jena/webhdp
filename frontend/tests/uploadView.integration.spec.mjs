@@ -203,7 +203,6 @@ describe('UploadView MSW integration', () => {
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('Rendering resources (HPC)')
-    expect(wrapper.text()).toContain('Local folder scan path')
     expect(wrapper.text()).toContain('Local Workstation')
     expect(wrapper.text()).toContain('Local Folder Storage')
     expect(wrapper.findAll('input[type="search"]')[0].attributes('placeholder')).toBe('Filter nested local folders by name or path')
@@ -256,7 +255,6 @@ describe('UploadView MSW integration', () => {
 
     expect(wrapper.text()).toContain('Rendering resources (HPC)')
     expect(wrapper.text()).toContain('Server/VPS deployments require HPC-Link')
-    expect(wrapper.text()).toContain('Server/HPC directory scan path')
     expect(wrapper.text()).toContain('Server/HPC Filesystem')
     expect(wrapper.text()).toContain('Server/HPC Filesystem Storage')
     expect(wrapper.findAll('input[type="search"]')[0].attributes('placeholder')).toBe('Filter nested server/HPC directories by name or path')

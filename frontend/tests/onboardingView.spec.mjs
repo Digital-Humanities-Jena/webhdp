@@ -97,6 +97,16 @@ describe('OnboardingView', () => {
     wrapper.unmount()
   })
 
+  it('lets a first-time user continue to the original saved upload', async () => {
+    mocked.route.query = { continue: '/workflow/files?sessionId=42&resume=workflow' }
+    const wrapper = mountOnboarding()
+    await press(wrapper, 'Continue to your page')
+    await flushPromises()
+    expect(mocked.authStore.updateOnboarding).toHaveBeenCalledWith('skip')
+    expect(mocked.router.push).toHaveBeenCalledWith('/workflow/files?sessionId=42&resume=workflow')
+    wrapper.unmount()
+  })
+
   it('keeps unfinished steps separate by account and opens a direct tour link', async () => {
     localStorage.setItem('webhdp:intro-tour:v1:4', '3')
     mocked.authStore.user.id = 5

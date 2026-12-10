@@ -3,6 +3,29 @@ import { expect, test } from '@playwright/test'
 import { apiV1, apiV2, fulfillJson, loginThroughUi, mockCurrentUser, mockLogin, mockSetupStatus } from './support/api'
 
 test.describe('Workflow resume and protected access', () => {
+  test('keeps task navigation accessible at mobile width', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockSetupStatus(page, true)
+    await mockCurrentUser(page)
+    await page.addInitScript(() => sessionStorage.setItem('token', 'test-token'))
+    await page.route(apiV1('/sessions'), route => fulfillJson(route, { data: { sessions: [] } }))
+    await page.goto('/dashboard')
+    const navigation = page.getByRole('navigation', { name: 'Main navigation' })
+    for (const name of ['Uploads', 'Submissions', 'Guides']) {
+      await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible()
+    }
+    await expect(navigation.getByRole('link', { name: 'HPC access' })).toBeHidden()
+    const more = navigation.getByText('More', { exact: true })
+    await more.focus()
+    await page.keyboard.press('Enter')
+    await expect(navigation.getByRole('link', { name: 'HPC access' })).toBeVisible()
+    await expect(navigation.getByRole('link', { name: 'Admin Panel' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(navigation.getByRole('link', { name: 'HPC access' })).toBeHidden()
+    await expect(more).toBeFocused()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  })
+
   test('resumes a saved workflow from the dashboard into pipeline selection', async ({ page }) => {
     await mockSetupStatus(page, true)
     await mockLogin(page)

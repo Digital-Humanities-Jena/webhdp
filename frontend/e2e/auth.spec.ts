@@ -8,8 +8,26 @@ test.describe('Authentication and setup routing', () => {
 
     await page.goto('/workflow/upload')
 
-    await expect(page).toHaveURL(/\/login$/)
+    await expect(page).toHaveURL(/\/login\?redirect=.+upload$/)
     await expect(page.getByRole('heading', { name: 'Sign in to WebHDP' })).toBeVisible()
+  })
+
+  test('returns an existing user to upload after sign-in', async ({ page }) => {
+    await mockSetupStatus(page, true)
+    await mockLogin(page)
+    await page.goto('/workflow/upload')
+    await page.getByTestId('login-email').fill('user@example.com')
+    await page.getByTestId('login-password').fill('SecretPass123!')
+    await page.getByTestId('login-submit').click()
+    await expect(page).toHaveURL(/\/workflow\/upload$/)
+    await expect(page.getByRole('heading', { name: 'Upload Files' })).toBeVisible()
+  })
+
+  test('offers the guide index when a public address is unknown', async ({ page }) => {
+    await page.goto('/stale-workflow-link')
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Browse workflow guides' })).toHaveAttribute('href', '/docs/workshop-workflows')
+    await expect(page).toHaveURL(/\/stale-workflow-link$/)
   })
 
   test('redirects to setup when the system is not initialized and can complete the setup flow', async ({ page }) => {
