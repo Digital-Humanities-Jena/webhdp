@@ -8,9 +8,11 @@ Open the [3D tutorial](https://hdp.3drepo.eu/tutorial/3d) after signing in.
 Select the Glazed Bowl, review its spreadsheet values and start the practice run. The CPU worker checks
 the source and relinks or removes texture references using the same repair and
 export steps as the Sandbox workflow. The result includes the self-contained
-GLB, a preview image, the original CSV and the mapped metadata as JSON. Open
-the repair report to see what changed, and compare the CSV row with the mapped
-metadata before downloading the files.
+GLB, a sample illustration, the original CSV, the mapped metadata as JSON, and
+the root `ro-crate-metadata.json` manifest. Open the repair report to see what
+changed, compare the CSV row with the mapped metadata, and open the downloaded
+GLB in a 3D viewer to inspect the repaired model. Find a run again from
+**Submissions → 3D tutorial runs**.
 
 The tutorial uses the built-in sample library. It needs only a verified WebHDP
 account and the CPU worker. Practice files stay in WebHDP, and you can run the
