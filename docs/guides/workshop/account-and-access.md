@@ -1,0 +1,10 @@
+# Set up your WebHDP account and check access
+
+Use this guide if you are new to WebHDP or organizing the workshop for a team. For the public-record exercise, start with [Find files and review a deposit](review-and-reuse.md). Public records and sample packages are accessible without an account.
+
+1. [Register](https://hdp.3drepo.eu/register) with a mailbox you can open, follow the verification email and complete your sign-in. If the email hasn't arrived, check spam and use the verification screen to request another message.
+2. Open **Getting started** and follow **Open account setup**. Start in your personal workspace for a sample. If a team invited you into a workspace, accept the invitation while signed in with the addressed, verified account and inspect your assigned role. A visible affiliation in your account profile does not grant workspace access. [Getting started](https://hdp.3drepo.eu/onboarding) · [Workspace permissions and invitations](../../workflows/institutions-credentials-governance.md)
+3. Check storage and work in progress in **Account → Usage and limits**. The allowances for ordinary uploads, 3D practice, and HPC are separate. If a run is pending, reopen its existing progress view to identify the queue and capacity before making another request. [Usage and limits](https://hdp.3drepo.eu/account/usage) · [What the allowances count](../account_usage.md)
+4. Leave Zenodo credentials empty for 3D practice, EDM sample mapping and public-record review. To create a remote workshop draft, configure an authorized **Sandbox** credential or use the organizer's prepared demonstration access. Keep tokens in the account controls. [Account setup](https://hdp.3drepo.eu/account/setup) · [Zenodo API keys](../zenodo_api_keys.md)
+
+**Done when** you can sign in, you know which workspace you are in, and the tutorial opens. For a workshop team, check that another user's personal practice results are inaccessible and an intended collaborator can see the shared session with their assigned role. [3D tutorial](https://hdp.3drepo.eu/tutorial/3d)

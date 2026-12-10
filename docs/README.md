@@ -13,6 +13,7 @@ This documentation is organized by audience and task:
 
 ## Start Here
 
+- [Workshop workflows by task and role](guides/workshop/index.md)
 - [Release exercises for Alpha-2 through Alpha-6](guides/release-exercises/index.md)
 - [Deposit layouts, manifests and collection indexes](guides/deposit_manifests.md)
 - [Workflow guide](guides/workflows.md)

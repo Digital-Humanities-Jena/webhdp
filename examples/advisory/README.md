@@ -12,3 +12,5 @@ Both archive entries were checked against the file sizes and MD5 checksums publi
 | [thumb3.jpeg](https://zenodo.org/api/records/10344936/files/thumb3.jpeg/content) | 1,138 | `e525572d28147a93b2f3aa8f834c33fa` | `a0589d8515c586808985814fc1d0fe1c4b0d2ba3c2eadd69c3084ad3d2b3d946` |
 
 To check the archive locally, run `shasum -a 256 examples/advisory/holwick-assets.zip`. The expected digest is `b554237beb7ccc761bf134f4e288f9ed2020f010e60baae4ac76e269f3b56a23`.
+
+For the [Europeana workshop exercise](../../docs/guides/workshop/europeana-edm.md), pair the same archive with [europeana-msf.csv](europeana-msf.csv). Its separate model and image rows test the EDM mapping preview for two modalities using the original creator credit and licence.
