@@ -15,6 +15,7 @@ from database.models import (
     UserRole,
 )
 from routes.iiif_routes import iiif_bp
+from routes.metadata_routes import metadata_bp
 from routes import iiif_routes
 
 
@@ -53,6 +54,7 @@ def lod_access_app(tmp_path, monkeypatch):
     db.init_app(app)
     JWTManager(app)
     app.register_blueprint(iiif_bp, url_prefix="/api/v1/iiif")
+    app.register_blueprint(metadata_bp, url_prefix="/api/v1/metadata")
 
     monkeypatch.setattr(
         iiif_routes.msf_service,
@@ -170,6 +172,30 @@ def test_lod_mapping_cannot_read_another_sessions_file_or_a_symlink(lod_access_a
     assert client.post('/api/v1/iiif/test-mapping', headers=lod_access_app['viewer_headers'], json=payload).status_code == 400
     payload.pop('session_id')
     assert client.post('/api/v1/iiif/test-mapping', headers=lod_access_app['viewer_headers'], json=payload).status_code == 400
+
+
+def test_zenodo_preview_resolves_original_upload_name_without_weakening_access_checks(lod_access_app, tmp_path):
+    endpoint = '/api/v1/metadata/test-mapping'
+    client = lod_access_app['client']
+    owner = lod_access_app['owner_headers']
+    payload = {
+        'session_id': lod_access_app['session_id'],
+        'row_index': 0,
+        'modality': '3d',
+        'msf_path': 'catalogue from browser.csv',
+        'mapping_config': {'zenodo:title': {'source': 'msf', 'field': 'title'}},
+    }
+
+    response = client.post(endpoint, headers=owner, json=payload)
+    assert response.status_code == 200
+    assert response.get_json()['data']['payload']['metadata']['title'] == 'Artifact'
+    assert client.post(endpoint, headers=lod_access_app['outsider_headers'], json=payload).status_code == 404
+
+    outside = tmp_path / 'outside.csv'
+    outside.write_text('filename,title\nforeign.glb,Outside the session\n', encoding='utf-8')
+    (tmp_path / 'session' / 'uploads' / 'linked.csv').symlink_to(outside)
+    for rejected_path in (str(outside), 'linked.csv', '../outside.csv', '../missing.csv'):
+        assert client.post(endpoint, headers=owner, json={**payload, 'msf_path': rejected_path}).status_code == 400
 
 
 def test_ambiguous_preview_source_is_an_actionable_validation_error(lod_access_app, monkeypatch):

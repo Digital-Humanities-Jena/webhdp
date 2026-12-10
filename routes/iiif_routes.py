@@ -13,7 +13,7 @@ from services.iiif_publication import ENVIRONMENTS, RECORD_ID, fetch_published_m
 from services.iiif_service import IiifService
 from services.lod_reliability import digest
 from services.msf_service import MSFService
-from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, record_for_metadata_row
+from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, record_for_metadata_row, saved_session_msf_path
 
 logger = logging.getLogger(__name__)
 iiif_bp = Blueprint("iiif", __name__)
@@ -87,18 +87,7 @@ def _resolve_msf_path(msf_path: str, session_row: DBSession | None) -> str:
         return None
     if msf_path and os.path.exists(msf_path):
         return session_metadata_path(msf_path, session_row)
-    profile_path = _get_session_msf_profile(session_row).get("file_path")
-    if profile_path and os.path.exists(profile_path):
-        return session_metadata_path(profile_path, session_row)
-    roots = [session_row.session_dir, os.path.dirname(session_row.hdpc_path or "")]
-    for root in roots:
-        if not root:
-            continue
-        for extension in (".xlsx", ".xls", ".csv"):
-            candidate = session_metadata_path(os.path.join(root, "uploads", f"upload.msf{extension}"), session_row)
-            if candidate:
-                return candidate
-    return None
+    return saved_session_msf_path(session_row, _get_session_msf_profile(session_row))
 
 
 def _resolve_msf_parse_options(payload: Dict[str, Any], session_row: DBSession | None) -> Dict[str, Any]:

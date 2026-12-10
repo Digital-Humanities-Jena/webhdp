@@ -15,6 +15,22 @@ def has_non_empty_value(value: Any) -> bool:
     return True
 
 
+def saved_session_msf_path(session, profile):
+    """Find the active or staged worksheet inside this session."""
+    from services.lod_reliability import session_metadata_path
+
+    profile_path = profile.get('file_path')
+    if profile_path and os.path.exists(profile_path):
+        return session_metadata_path(profile_path, session)
+    roots = [session.session_dir, os.path.dirname(session.hdpc_path or '')]
+    for root in filter(None, roots):
+        for extension in ('.xlsx', '.xls', '.csv'):
+            candidate = session_metadata_path(os.path.join(root, 'uploads', f'upload.msf{extension}'), session)
+            if candidate:
+                return candidate
+    return None
+
+
 def merge_non_empty_metadata(base: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
     merged = dict(base or {})
     for key, value in (overrides or {}).items():

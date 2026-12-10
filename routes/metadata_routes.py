@@ -11,6 +11,7 @@ from flask import Blueprint, current_app, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from api_utils import APIResponse
+from constants import MSF_ALLOWED_EXTENSIONS
 from database.database import db
 from database.models import Session as DBSession, UserMetadata
 from routes.access_helpers import get_current_user_from_jwt, get_file_with_session_permission, get_session_with_permission
@@ -22,7 +23,7 @@ from services.metadata_workflow_service import get_metadata_workflow_contract
 from services.publishing_context_service import PublishingContextService
 from services.zenodo_config_service import ZenodoConfigService
 from services.zenodo_metadata_normalizer import normalize_zenodo_metadata as shared_normalize_zenodo_metadata
-from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata
+from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, saved_session_msf_path
 
 logger = logging.getLogger(__name__)
 metadata_bp = Blueprint("metadata", __name__)
@@ -49,6 +50,8 @@ def _get_session_msf_profile(session_id: Any) -> Dict[str, Any]:
 
 
 def _resolve_msf_path(msf_path: str, session_id: Any) -> str:
+    if msf_path is not None and not isinstance(msf_path, str):
+        raise ValueError("msf_path must be a string")
     try:
         sid = int(session_id)
     except (TypeError, ValueError):
@@ -76,30 +79,24 @@ def _resolve_msf_path(msf_path: str, session_id: Any) -> str:
                 return profile_path
 
     if msf_path:
-        raw_candidate = Path(msf_path).expanduser()
+        requested_path = Path(msf_path).expanduser()
+        raw_candidate = requested_path
         if not raw_candidate.is_absolute() and candidate_dirs:
             raw_candidate = Path(candidate_dirs[0]) / raw_candidate
         resolved_candidate = raw_candidate.resolve(strict=False)
         if resolved_candidate.is_file() and any(path_is_within(base_dir, resolved_candidate) for base_dir in candidate_dirs):
             return str(resolved_candidate)
-        return None
+        # Hosted uploads can leave the original client filename in workflow state.
+        # Resolve that display name to the saved worksheet instead of requiring a duplicate file.
+        if (
+            os.path.lexists(raw_candidate)
+            or requested_path.name != msf_path
+            or "\\" in msf_path
+            or requested_path.suffix.lower() not in MSF_ALLOWED_EXTENSIONS
+        ):
+            return None
 
-    if (
-        isinstance(profile_path, str)
-        and os.path.exists(profile_path)
-        and any(path_is_within(base_dir, profile_path) for base_dir in candidate_dirs)
-    ):
-        return profile_path
-
-    for base_dir in candidate_dirs:
-        if not base_dir or not os.path.isdir(base_dir):
-            continue
-        for ext in (".xlsx", ".xls", ".csv"):
-            candidate = os.path.join(base_dir, f"upload.msf{ext}")
-            if os.path.isfile(candidate) and path_is_within(base_dir, candidate):
-                return candidate
-
-    return None
+    return saved_session_msf_path(session, profile)
 
 
 def _resolve_msf_parse_options(payload: Dict[str, Any], session_id: Any) -> Dict[str, Any]:
