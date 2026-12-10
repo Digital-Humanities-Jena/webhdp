@@ -12,7 +12,6 @@ from services.dataset_integrity_service import (
     build_zenodo_direct_file_url,
     choose_model_file,
     extract_file_objects,
-    is_valid_zenodo_direct_file_url,
     record_base,
 )
 
@@ -68,7 +67,7 @@ def _normalize_public_files(payload: dict[str, Any]) -> list[dict[str, Any]]:
     raw_files = payload.get("files")
     if isinstance(raw_files, dict) and isinstance(raw_files.get("entries"), dict):
         return [
-            {"key": key, **value}
+            {**value, "key": key}
             for key, value in raw_files["entries"].items()
             if isinstance(value, dict)
         ]
@@ -82,26 +81,22 @@ def _normalize_public_files(payload: dict[str, Any]) -> list[dict[str, Any]]:
 def _file_name(file_obj: dict[str, Any] | None) -> str:
     if not isinstance(file_obj, dict):
         return ""
-    return str(file_obj.get("filename") or file_obj.get("key") or file_obj.get("name") or file_obj.get("id") or "").strip()
+    return str(file_obj.get("key") or file_obj.get("filename") or file_obj.get("name") or "").strip()
 
 
 def _file_extension(file_obj: dict[str, Any] | None) -> str:
     return os.path.splitext(_file_name(file_obj).lower())[1]
 
 
-def _direct_file_url(is_sandbox: bool, record_id: str, file_obj: dict[str, Any] | None) -> str:
-    if not isinstance(file_obj, dict):
-        return ""
-    links = file_obj.get("links") if isinstance(file_obj.get("links"), dict) else {}
-    for key in ("content", "download", "self"):
-        value = str(links.get(key) or "").strip()
-        if not value:
-            continue
-        if key == "self" and not value.endswith("/content"):
-            value = value.rstrip("/") + "/content"
-        if is_valid_zenodo_direct_file_url(value):
-            return value
-    return build_zenodo_direct_file_url(is_sandbox, record_id, _file_name(file_obj))
+def _public_file(file_obj: dict[str, Any]) -> bool:
+    access = file_obj.get("access")
+    if isinstance(access, dict):
+        access = access.get("files") or access.get("status")
+    return (
+        bool(_file_name(file_obj))
+        and access in (None, "public", "open")
+        and file_obj.get("status") in (None, "completed")
+    )
 
 
 def _creator_names(metadata: dict[str, Any]) -> list[str]:
@@ -156,16 +151,33 @@ def build_public_record(
         return None
 
     metadata = _metadata(payload)
-    files = _normalize_public_files(payload)
+    access = payload.get("access") if isinstance(payload.get("access"), dict) else {}
+    if payload.get("is_published") is False or access.get("record") in ("restricted", "closed"):
+        return None
+    files_restricted = access.get("files") in ("restricted", "closed", "embargoed") or metadata.get("access_right") in (
+        "restricted", "closed", "embargoed",
+    )
+    files = [] if files_restricted else [
+        {**item, "filename": _file_name(item)} for item in _normalize_public_files(payload) if _public_file(item)
+    ]
+    public_files = []
+    for item in files:
+        filename = item["filename"]
+        download_url = build_zenodo_direct_file_url(is_sandbox, record_id, filename)
+        public_files.append({
+            "filename": filename,
+            "size": item.get("size"),
+            "download_url": download_url,
+            "links": {"content": download_url, "self": download_url.removesuffix("/content")},
+        })
     record_metadata = {**payload, "files": files}
     model_file = choose_model_file("", extract_file_objects(record_metadata), allowed_extensions=INLINE_MODEL_FILE_EXTENSIONS) or choose_model_file("", files)
     source_file_name = _file_name(model_file)
     title = str(metadata.get("title") or payload.get("title") or f"Zenodo record {record_id}").strip()
     creators = _creator_names(metadata)
     thumbnail_file = _choose_thumbnail(files)
-    thumbnail_url = _direct_file_url(is_sandbox, record_id, thumbnail_file) if thumbnail_file else ""
-    links = payload.get("links") if isinstance(payload.get("links"), dict) else {}
-    record_url = str(links.get("html") or f"{record_base(is_sandbox)}/records/{record_id}")
+    thumbnail_url = build_zenodo_direct_file_url(is_sandbox, record_id, _file_name(thumbnail_file))
+    record_url = f"{record_base(is_sandbox)}/records/{quote(record_id, safe='')}"
     canonical_public_url = public_record_url(public_base_url, environment_name, record_id)
     canonical_embed_url = embed_record_url(public_base_url, environment_name, record_id)
 
@@ -197,8 +209,9 @@ def build_public_record(
         "thumbnail_url": thumbnail_url,
         "thumbnail_filename": _file_name(thumbnail_file),
         "file_count": len(files),
-        "files": [{"filename": _file_name(item), "size": item.get("size"), "links": item.get("links")} for item in files],
-        "model_preview": build_model_preview(record_for_preview, public_cache=public_cache),
+        "files_restricted": files_restricted,
+        "files": public_files,
+        "model_preview": build_model_preview(record_for_preview),
     }
 
 

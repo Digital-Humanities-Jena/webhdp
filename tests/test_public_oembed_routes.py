@@ -38,6 +38,7 @@ def test_public_record_endpoint_is_available_without_jwt(monkeypatch):
     response = client.get("/api/v1/public/records/zenodo/123")
 
     assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
     payload = response.get_json()
     assert payload["success"] is True
     assert payload["data"]["title"] == "Public 3D Model"

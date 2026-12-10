@@ -49,6 +49,7 @@
 
       <div v-else-if="error" class="bg-white rounded-xl border border-rose-200 p-6">
         <Alert v-model="showError" variant="error" :message="error" :dismissible="false" />
+        <button type="button" class="mt-3 text-sm font-medium text-indigo-700 underline" @click="reloadDetail">Try again</button>
       </div>
 
       <div v-else-if="detail" class="space-y-6">
@@ -155,15 +156,11 @@
                 >
                   Load 3D Preview
                 </button>
-                <a
-                  :href="modelPreview.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg text-slate-700 bg-white hover:bg-slate-50"
-                >
-                  Open Model File
-                </a>
               </div>
+            </div>
+            <div class="mt-3 flex flex-wrap gap-3 text-sm">
+              <a :href="modelPreview.url" target="_blank" rel="noopener noreferrer" class="font-medium text-indigo-700 underline">Open model file on Zenodo</a>
+              <button v-if="previewLoaded" type="button" class="font-medium text-indigo-700 underline" @click="previewLoaded = false">Hide 3D preview</button>
             </div>
           </div>
 
@@ -748,7 +745,7 @@ const loadDetail = async () => {
   const detailResponse = await submissionService.getSessionRecordDetail(sessionId, recordId)
   if (generation !== editionGeneration) return
   detail.value = detailResponse.data
-  await loadLod(false, false)
+  loadLod(false, false)
 }
 
 const createVersion = async () => {
@@ -772,7 +769,7 @@ const createVersion = async () => {
   }
 }
 
-watch(depositEndpoint, async () => {
+async function reloadDetail() {
   const generation = ++editionGeneration
   detail.value = null
   error.value = ''
@@ -793,7 +790,8 @@ watch(depositEndpoint, async () => {
   } finally {
     if (generation === editionGeneration) loading.value = false
   }
-}, { immediate: true })
+}
+watch(depositEndpoint, reloadDetail, { immediate: true })
 onBeforeUnmount(() => { editionGeneration++ })
 
 watch(

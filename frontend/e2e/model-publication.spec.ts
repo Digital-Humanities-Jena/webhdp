@@ -110,6 +110,30 @@ test('lets a new user run, review, download and replay the 3D tutorial without a
   expect(requestKeys[0]).not.toBe(requestKeys[1])
 })
 
+test('recovers the current tutorial after the first history request fails', async ({ page }) => {
+  await setup(page)
+  await seedAuthToken(page)
+  await mockCurrentUser(page, defaultUser)
+  await page.route(apiV1('/model-publication/availability'), route => fulfillJson(route, {
+    data: { ready: true, practice_ready: true, credential_ready: false },
+  }))
+  let recover = false
+  let posts = 0
+  await page.route(apiV1('/model-publication/jobs'), route => {
+    if (route.request().method() === 'POST') posts++
+    if (!recover) return route.abort('failed')
+    return fulfillJson(route, { data: { jobs: [{ ...completedJob, run_mode: 'practice', draft: null }] } })
+  })
+
+  await page.goto('/tutorial/3d')
+  await expect(page.getByText('The connection was interrupted.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run practice pipeline' })).toBeDisabled()
+  recover = true
+  await page.getByRole('button', { name: 'Check now' }).click()
+  await expect(page.getByText('Practice results ready')).toBeVisible()
+  expect(posts).toBe(0)
+})
+
 test('offers download links publicly and retains the workflow after sign in', async ({ page }) => {
   await setup(page)
   const downloadPath = '/model-publication/samples/painted-floor-tile'
@@ -125,9 +149,9 @@ test('offers download links publicly and retains the workflow after sign in', as
     page.getByRole('link', { name: 'Download Painted floor tile (ZIP)' }).click(),
   ])
   expect(download.suggestedFilename()).toBe('painted-floor-tile.zip')
-  await expect(page.getByRole('link', { name: 'Open 3D workflow' })).toHaveAttribute('href', '/model-publication')
+  await expect(page.getByRole('link', { name: 'Open 3D tutorial' })).toHaveAttribute('href', '/tutorial/3d')
   await page.route(apiV1('/model-publication/jobs'), route => fulfillJson(route, { data: { jobs: [completedJob] } }))
-  await page.getByRole('link', { name: 'Try Painted floor tile in WebHDP' }).click()
+  await page.getByRole('link', { name: 'Open Painted floor tile in the Sandbox workflow' }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('redirect')).toBe('/model-publication?sample=painted-floor-tile')
   const demoUser = { ...defaultUser, model_publication_only: true, model_publication_expires_at: 1795000900 }
   await mockLogin(page, { user: demoUser })
@@ -177,7 +201,7 @@ test('shows queue, texture repair, private draft, and downloads, then restores o
   latest = completedJob
   await expect(page.getByText('Draft ready', { exact: true })).toBeVisible()
   await expect(page.getByText('Texture relinked', { exact: true })).toBeVisible()
-  await expect(page.getByText('Unreadable texture replaced', { exact: true })).toBeVisible()
+  await expect(page.getByText('Unreadable texture omitted', { exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Texture repairs' }).getByText('tile-pattern.png')).toBeVisible()
   await page.getByRole('button', { name: 'Inspect texture repairs' }).click()
   const repairDetails = page.getByRole('dialog', { name: 'Texture repair details' })

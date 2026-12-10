@@ -19,6 +19,7 @@
           <p v-if="job.status === 'failed' && errorMessage" role="alert" class="mt-3 rounded-md bg-rose-50 p-3 text-sm text-rose-900">
             {{ errorMessage }}
           </p>
+          <p v-if="job.status === 'failed'" class="mt-2 break-all text-xs text-slate-600">Request ID <code>{{ props.job.id }}</code></p>
         </div>
         <img v-if="job.sample_id && !previewFailed" :src="sampleUrl(job.sample_id, true)" alt="Sample model illustration"
           class="aspect-video w-40 max-w-full rounded-lg bg-slate-100 object-cover" @error="previewFailed = true" />
@@ -87,7 +88,7 @@
     </section>
 
     <section v-if="job.metadata" aria-labelledby="mapped-metadata-heading" class="rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
-      <h3 id="mapped-metadata-heading" class="text-lg font-semibold">{{ practice || grouped ? 'Metadata matched to your model' : 'Metadata used in this draft' }}</h3>
+      <h3 id="mapped-metadata-heading" class="text-lg font-semibold">{{ !practice && !grouped && job.draft ? 'Metadata used in this draft' : 'Metadata matched to your model' }}</h3>
       <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <dt class="font-semibold text-slate-800">Source</dt>
@@ -155,7 +156,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ArrowDownTrayIcon, ArrowTopRightOnSquareIcon, CheckIcon } from '@heroicons/vue/24/outline'
 import ModelPublicationDetails from '@/components/model-publication/ModelPublicationDetails.vue'
 import publicationService, { sampleUrl, sandboxDraftPreviewUrl, sandboxDraftUrl } from '@/services/modelPublication.service'
@@ -211,7 +212,9 @@ const progressText = computed(() => {
     if (grouped.value) return 'All models share one Sandbox draft. Select a model to review its files and metadata.'
     return props.job.model_count > 1 ? 'Each model has its own Sandbox draft. Choose a model to review below.' : 'Your model and linked data files are ready to review and download.'
   }
-  if (props.job.status === 'failed') return 'Review the details below and prepare another request when ready.'
+  if (props.job.status === 'failed') return props.practice
+    ? 'Review the details below before running the tutorial again.'
+    : 'Review any completed drafts below. If a draft may have been created, check Zenodo Sandbox before submitting another request.'
   return stageText[props.job.stage] || 'WebHDP is preparing your files.'
 })
 const draftUrl = computed(() => sandboxDraftUrl(job.value.draft?.url))
@@ -224,6 +227,7 @@ const creatorNames = computed(() => job.value.metadata?.creators?.map(creator =>
 const downloading = ref([])
 const downloadError = ref('')
 const previewFailed = ref(false)
+watch(() => job.value.sample_id, () => { previewFailed.value = false })
 
 function sizeLabel(bytes) {
   if (bytes < 1024) return `${bytes} B`

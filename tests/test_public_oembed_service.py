@@ -56,6 +56,43 @@ def test_build_public_record_uses_public_zenodo_payload_for_preview():
     assert record["model_preview"]["url"] == "https://zenodo.org/api/records/12345/files/model.glb/content"
 
 
+def test_public_inventory_uses_only_exact_edition_urls():
+    payload = _public_payload()
+    payload["files"] = [
+        {"key": "notes & images.zip", "size": 50, "links": {"content": "https://zenodo.org/api/records/432/files/elsewhere.zip/content?token=example"}},
+        {"key": "withheld.glb", "size": 10, "access": "restricted"},
+        {"key": "pending.jpg", "size": 15, "status": "pending"},
+    ]
+    record = build_public_record("sandbox", "12345", public_base_url="https://webhdp.example", cache=FakeZenodoCache(payload))
+
+    assert record["files"] == [{
+        "filename": "notes & images.zip",
+        "size": 50,
+        "download_url": "https://sandbox.zenodo.org/api/records/12345/files/notes%20%26%20images.zip/content",
+        "links": {
+            "content": "https://sandbox.zenodo.org/api/records/12345/files/notes%20%26%20images.zip/content",
+            "self": "https://sandbox.zenodo.org/api/records/12345/files/notes%20%26%20images.zip",
+        },
+    }]
+    assert record["file_count"] == 1
+    assert not record["model_preview"]["can_inline_preview"]
+    assert record["thumbnail_url"] == ""
+    assert record["zenodo_url"] == "https://sandbox.zenodo.org/records/12345"
+
+
+@pytest.mark.parametrize("access_right", ["restricted", "embargoed"])
+def test_public_metadata_does_not_expose_restricted_inventory(access_right):
+    payload = _public_payload()
+    payload["metadata"]["access_right"] = access_right
+    record = build_public_record("zenodo", "12345", public_base_url="https://webhdp.example", cache=FakeZenodoCache(payload))
+
+    assert record["title"] == "Public 3D Model"
+    assert record["files_restricted"]
+    assert not record["files"]
+    assert not record["model_preview"]["can_inline_preview"]
+    assert record["thumbnail_url"] == ""
+
+
 def test_parse_public_record_url_accepts_public_and_embed_urls():
     assert parse_public_record_url("https://webhdp.example/p/records/zenodo/123") == ("zenodo", "123")
     assert parse_public_record_url("https://webhdp.example/embed/records/sandbox/abc-123") == ("sandbox", "abc-123")

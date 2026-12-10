@@ -71,7 +71,7 @@ const sourceSteps = [
   { title: 'Export a model and match its metadata', description: 'Write a self-contained GLB, then match the source filename to the spreadsheet row.' },
 ]
 const steps = computed(() => props.practice ? [...sourceSteps,
-  { title: 'Prepare files for download', description: 'Save the model, preview, spreadsheet, and mapped metadata in WebHDP.' },
+  { title: 'Prepare files for download', description: 'Save the model, sample image, spreadsheet, mapped metadata, and Heritage Deposit Manifest in WebHDP.' },
 ] : [...sourceSteps,
   { title: 'Validate metadata files', description: 'Generate Europeana EDM, IIIF Presentation 4.0 RC, METS/MODS, CIDOC-CRM RDF/XML and JSON-LD.' },
   { title: 'Create a reviewable Sandbox draft', description: 'Upload the GLB and its metadata files, then verify each attachment against the local file.' },

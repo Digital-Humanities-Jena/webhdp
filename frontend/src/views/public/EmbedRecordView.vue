@@ -7,6 +7,7 @@
         <p class="text-sm font-semibold uppercase tracking-wide text-rose-300">WebHDP</p>
         <h1 class="mt-2 text-xl font-semibold">Preview unavailable</h1>
         <p class="mt-2 text-sm text-slate-300">{{ error }}</p>
+        <button type="button" class="mt-4 text-sm font-medium underline" @click="loadRecord">Try again</button>
       </div>
     </section>
 
@@ -33,7 +34,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import publicRecordService from '@/services/publicRecord.service.js'
@@ -45,16 +46,32 @@ const error = ref('')
 const record = ref(null)
 
 const creatorLabel = computed(() => (record.value?.creators || []).join(', '))
+const editionKey = computed(() => `${route.params.environment}/${route.params.zenodoRecordId}`)
+let recordRequest
 
-onMounted(async () => {
+async function loadRecord() {
+  recordRequest?.abort()
+  const request = new AbortController()
+  recordRequest = request
+  loading.value = true
+  record.value = null
+  error.value = ''
+  document.title = 'Record preview | WebHDP'
   try {
-    const response = await publicRecordService.getRecord(route.params.environment, route.params.zenodoRecordId)
+    const response = await publicRecordService.getRecord(route.params.environment, route.params.zenodoRecordId, request.signal)
+    if (request.signal.aborted) return
+    if (!response.data?.title) throw new Error('Public record details are missing.')
     record.value = response.data
     document.title = `${record.value.title} | WebHDP Embed`
   } catch (err) {
-    error.value = err.response?.data?.error?.message || err.response?.data?.error || err.message || 'The public embed could not be loaded.'
+    if (!request.signal.aborted) error.value = err.response?.status === 404
+      ? 'This record is unavailable or has no public edition.'
+      : 'The public preview could not be loaded. Try again.'
   } finally {
-    loading.value = false
+    if (!request.signal.aborted) loading.value = false
   }
-})
+}
+
+watch(editionKey, loadRecord, { immediate: true })
+onBeforeUnmount(() => recordRequest?.abort())
 </script>

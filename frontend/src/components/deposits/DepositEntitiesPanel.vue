@@ -30,10 +30,10 @@
     </template>
     <nav v-if="membership?.page > 1 || membership?.has_more" class="mt-3 flex gap-3 border-t border-slate-200 pt-3 text-sm" aria-label="Deposit entity pages">
       <button type="button" class="text-indigo-700 underline disabled:opacity-50" :disabled="busy || membership.page <= 1" @click="load(membership.page - 1)">Previous</button>
-      <span>Page {{ membership.page }}</span>
+      <span aria-live="polite">Page {{ membership.page }}</span>
       <button type="button" class="text-indigo-700 underline disabled:opacity-50" :disabled="busy || !membership.has_more" @click="load(membership.page + 1)">Next</button>
     </nav>
-    <button v-if="error" type="button" class="mt-2 text-sm text-indigo-700 underline" @click="load(membership?.page || 1)">Retry</button>
+    <button v-if="error" type="button" class="mt-2 text-sm text-indigo-700 underline" @click="retry">Retry</button>
   </section>
 </template>
 
@@ -48,16 +48,21 @@ const busy = ref(false)
 const query = ref('')
 const activeSearch = ref('')
 let controller
+let lastRequest
 
-async function load(page) {
+async function load(page, term = activeSearch.value) {
+  lastRequest = { page, term }
   controller?.abort()
   const request = new AbortController()
   controller = request
   busy.value = true
   error.value = ''
   try {
-    const response = await api.get(`${props.endpoint}/entities`, { params: { page, q: activeSearch.value || undefined }, signal: request.signal, suppressGlobalError: true })
-    if (!request.signal.aborted) membership.value = response.data
+    const response = await api.get(`${props.endpoint}/entities`, { params: { page, q: term || undefined }, signal: request.signal, suppressGlobalError: true })
+    if (!request.signal.aborted) {
+      membership.value = response.data
+      activeSearch.value = term
+    }
   } catch {
     if (!request.signal.aborted) error.value = 'Deposit membership is unavailable.'
   } finally {
@@ -66,8 +71,11 @@ async function load(page) {
 }
 
 function search() {
-  activeSearch.value = query.value.trim()
-  load(1)
+  load(1, query.value.trim())
+}
+
+function retry() {
+  load(lastRequest.page, lastRequest.term)
 }
 
 watch(() => props.endpoint, () => {

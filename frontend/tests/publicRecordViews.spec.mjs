@@ -81,7 +81,8 @@ describe('public record views', () => {
     })
     await flushPromises()
 
-    expect(mocked.publicRecordService.getRecord).toHaveBeenCalledWith('zenodo', '123')
+    expect(mocked.publicRecordService.getRecord).toHaveBeenCalledWith('zenodo', '123', expect.any(AbortSignal))
+    expect(mocked.publicOembedUrl).toHaveBeenCalledWith('https://webhdp.example/p/records/zenodo/123')
     expect(wrapper.text()).toContain('Public 3D Model')
     expect(wrapper.text()).toContain('Ada Lovelace')
     expect(wrapper.text()).toContain('Open on Zenodo')

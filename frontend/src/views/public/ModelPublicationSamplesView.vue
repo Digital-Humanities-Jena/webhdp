@@ -16,7 +16,7 @@
       </p>
       <a v-if="publishedExample" :href="publishedExample" target="_blank" rel="noopener noreferrer"
         class="mt-3 inline-block text-sm font-semibold text-indigo-700 underline underline-offset-4">
-        See a finished record in Zenodo Sandbox
+        See a published example from Zenodo Sandbox
       </a>
       <div v-if="samples.length" class="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <ModelSampleCard v-for="sample in singleSamples" :key="sample.id" :sample="sample" />

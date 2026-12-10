@@ -2,6 +2,7 @@
   <div class="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950/5">
     <div
       v-if="loadError"
+      role="status"
       class="flex aspect-[4/3] items-center justify-center bg-slate-100 px-4 text-center text-xs text-slate-600"
     >
       {{ loadError }}
@@ -9,6 +10,7 @@
 
     <div
       v-else-if="!isReady"
+      role="status"
       class="flex aspect-[4/3] items-center justify-center bg-slate-100 text-xs text-slate-500"
     >
       Loading 3D preview…
@@ -44,6 +46,7 @@ const props = defineProps({
     default: '3D preview'
   }
 })
+const emit = defineEmits(['preview-error'])
 
 let registrationPromise = null
 
@@ -64,26 +67,28 @@ function ensureModelViewerRegistered() {
     registrationPromise = new Promise((resolve, reject) => {
       const existingScript = document.querySelector('script[data-model-viewer-loader="true"]')
 
-      const handleReady = () => {
+      const handleReady = (script) => {
         if (window.customElements?.get('model-viewer')) {
           resolve()
           return
         }
+        script.remove()
         registrationPromise = null
         reject(new Error('model-viewer did not register the custom element.'))
       }
 
-      const handleError = () => {
+      const handleError = (event) => {
+        event.currentTarget?.remove()
         registrationPromise = null
         reject(new Error('Failed to load model-viewer.'))
       }
 
       if (existingScript) {
         if (existingScript.dataset.loaded === 'true') {
-          handleReady()
+          handleReady(existingScript)
           return
         }
-        existingScript.addEventListener('load', handleReady, { once: true })
+        existingScript.addEventListener('load', () => handleReady(existingScript), { once: true })
         existingScript.addEventListener('error', handleError, { once: true })
         return
       }
@@ -95,7 +100,7 @@ function ensureModelViewerRegistered() {
       script.dataset.modelViewerLoader = 'true'
       script.addEventListener('load', () => {
         script.dataset.loaded = 'true'
-        handleReady()
+        handleReady(script)
       }, { once: true })
       script.addEventListener('error', handleError, { once: true })
       document.head.appendChild(script)
@@ -125,6 +130,7 @@ onMounted(async () => {
     isReady.value = true
   } catch {
     loadError.value = '3D preview could not be initialized in this browser.'
+    emit('preview-error')
   }
 })
 
@@ -142,6 +148,7 @@ watch(
     }
     const handleError = () => {
       loadError.value = 'The selected 3D asset could not be rendered inline.'
+      emit('preview-error')
     }
     currentElement.addEventListener('error', handleError)
     removeErrorListener = () => {

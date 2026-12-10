@@ -15,7 +15,7 @@
         <button v-if="result.descriptor_asset && downloadAsset" type="button" class="text-indigo-700 underline disabled:opacity-50" :disabled="downloading" @click="download(result.descriptor_asset)">Download verified root manifest</button>
         <p class="text-xs text-slate-600">Profile {{ result.profile }}<span v-if="result.stage === 'draft_verified'"> · Zenodo draft inventory verified</span><span v-else-if="result.descriptor_url"> · Public descriptor verified</span></p>
       </div>
-      <p v-if="result.descriptor_url" class="mt-2 text-xs text-slate-600">The file links use this Zenodo edition. File contents, archive-member access and browser previews are checked separately.</p>
+      <p v-if="result.descriptor_url" class="mt-2 text-xs text-slate-600">The file links use this Zenodo edition. Open a file to confirm access, and use the declared checksum to check the downloaded bytes.</p>
       <p v-if="downloadError" role="alert" class="mt-2 text-sm text-rose-700">{{ downloadError }}</p>
 
       <div v-if="result.collection_indexes?.length" class="mt-4 border-t border-slate-200 pt-3">
@@ -68,7 +68,7 @@
 
       <nav v-if="currentPage > 1 || hasMore" class="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3 text-sm" aria-label="Manifest pages">
         <button type="button" class="text-indigo-700 underline disabled:opacity-50" :disabled="busy || currentPage <= 1" @click="movePage(-1)">Previous</button>
-        <span>Page {{ currentPage }}</span>
+        <span aria-live="polite">Page {{ currentPage }}</span>
         <button type="button" class="text-indigo-700 underline disabled:opacity-50" :disabled="busy || !hasMore" @click="movePage(1)">Next</button>
       </nav>
     </template>
@@ -138,9 +138,7 @@ async function request(params, update) {
     }
   } catch {
     if (!request.signal.aborted) {
-      backToList()
-      result.value = null
-      error.value = 'The manifest could not be loaded. Try again.'
+      error.value = result.value ? 'The manifest could not be updated. Retry the action or use the information already loaded.' : 'The manifest could not be loaded. Try again.'
     }
   } finally {
     if (!request.signal.aborted) busy.value = false

@@ -41,7 +41,9 @@ def get_public_record(environment, zenodo_record_id):
 
     if record is None:
         return APIResponse.not_found("Published public Zenodo record was not found")
-    return APIResponse.success(data=record)
+    response, status = APIResponse.success(data=record)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
 
 
 @public_bp.route("/public/records/<environment>/<zenodo_record_id>/manifest", methods=["GET"])

@@ -12,7 +12,7 @@
       </p>
       <div v-if="showForm" class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <ModelPublicationDetails :practice="practice" />
-        <router-link v-if="!practice && !demoAccount" :to="{ name: 'ModelPublicationTutorial' }" class="text-sm font-semibold text-indigo-700 underline underline-offset-4">Try a sample tutorial without a Zenodo key</router-link>
+        <router-link v-if="!practice && !demoAccount" :to="{ name: 'ModelPublicationTutorial', query: { sample: tutorialSampleId } }" class="text-sm font-semibold text-indigo-700 underline underline-offset-4">Try a sample tutorial without a Zenodo key</router-link>
         <router-link v-if="!demoAccount" to="/account/usage" class="text-sm font-semibold text-indigo-700 underline underline-offset-4">Your request limits</router-link>
       </div>
     </header>
@@ -24,6 +24,11 @@
         @open-job="openJob(activeJob)" @refresh="refreshQueue" />
     </div>
 
+    <div v-if="showForm && refreshError" role="status" class="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+      {{ refreshError }}
+      <button type="button" class="ml-1 font-semibold underline" @click="refreshJobs()">Check now</button>
+    </div>
+
     <div v-if="!showForm && currentJob" class="space-y-5">
       <ModelPublicationRun :key="currentJob.id" :job="currentJob" :refresh-error="refreshError" :published-example="publishedExample" :demo-account="demoAccount" :practice="practice"
         @refresh="refreshJobs" />
@@ -31,7 +36,7 @@
         <button type="button" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50" @click="startAnother">
           {{ practice ? 'Run tutorial again' : 'Prepare another model' }}
         </button>
-        <router-link v-if="practice && currentJob.status === 'completed'" :to="{ name: 'ModelPublication' }" class="text-sm font-semibold text-indigo-700 underline underline-offset-4">Prepare a model for Zenodo Sandbox</router-link>
+        <router-link v-if="practice && currentJob.status === 'completed'" :to="{ name: 'ModelPublication', query: { sample: currentJob.sample_id } }" class="text-sm font-semibold text-indigo-700 underline underline-offset-4">Prepare a model for Zenodo Sandbox</router-link>
         <router-link v-if="practice" :to="{ name: 'Onboarding' }" class="text-sm font-semibold text-indigo-700 underline underline-offset-4">Getting started</router-link>
       </div>
     </div>
@@ -165,7 +170,8 @@
             {{ submitting ? 'Sending model…' : practice ? 'Run practice pipeline' : groupedBatch ? 'Prepare grouped Sandbox draft' : reviewSample?.format === 'batch' ? 'Prepare 3 Sandbox drafts' : 'Prepare Sandbox draft' }}
           </button>
           <p class="text-sm text-slate-600">
-            <template v-if="processingOffline">You can set up your request while the worker is offline.</template>
+            <template v-if="!historyReady && !refreshError">Checking for existing requests…</template>
+            <template v-else-if="processingOffline">You can set up your request while the worker is offline.</template>
             <template v-else-if="practice && activeJob">Your current practice request is still running.</template>
             <template v-else-if="practice">You can follow the queue, review the repairs, and download the result in WebHDP.</template>
             <template v-else-if="demoAccount && activeJob">Wait for your current request before starting another.</template>
@@ -229,6 +235,7 @@ const checkingArchive = ref(false)
 const batchSample = computed(() => samples.value.find(sample => sample.format === 'batch'))
 const singleSamples = computed(() => samples.value.filter(sample => sample.format !== 'batch'))
 const reviewSample = computed(() => mode.value === 'sample' ? selectedSample.value : uploadedSample.value)
+const tutorialSampleId = computed(() => reviewSample.value?.format !== 'batch' ? reviewSample.value?.id : undefined)
 const depositLayout = ref('per_entity')
 const groupTitle = ref('')
 const groupedBatch = computed(() => !props.practice && reviewSample.value?.format === 'batch' && depositLayout.value === 'grouped')
@@ -242,11 +249,12 @@ const availabilityError = ref(false)
 const destinationUnavailable = computed(() => props.practice ? availability.value?.practice_ready === false : availability.value?.credential_ready === false)
 const queue = ref(null)
 const queueUnavailable = ref(false)
+const historyReady = ref(false)
 const processingOffline = computed(() => (queueUnavailable.value ? availability.value?.ready : queue.value?.ready ?? availability.value?.ready) === false)
 const canSubmit = computed(() => {
   if (groupedBatch.value && !groupTitle.value) return false
   const ready = props.practice ? availability.value?.practice_ready : availability.value?.credential_ready
-  if (!ready || availabilityError.value || processingOffline.value || ((demoAccount.value || props.practice) && activeJob.value)) return false
+  if (!ready || !historyReady.value || availabilityError.value || processingOffline.value || ((demoAccount.value || props.practice) && activeJob.value)) return false
   return mode.value === 'sample' ? Boolean(selectedSample.value) : Boolean(archive.value && !checkingArchive.value && (demoAccount.value ? uploadedSample.value : uploadedSample.value?.format === 'batch' || metadataSource.value !== 'upload' || msf.value))
 })
 const submitting = ref(false)
@@ -409,6 +417,7 @@ async function refreshQueue() {
   try {
     const state = await publicationService.queue(controller.signal)
     if (!mounted) return
+    if (state.ready && (queue.value?.ready === false || availability.value?.ready === false)) loadAvailability()
     queue.value = state
     queueUnavailable.value = false
   } catch {
@@ -449,7 +458,7 @@ function startAnother() {
   nextTick(() => focusInView(sourceHeading.value))
 }
 
-async function refreshJobs({ restore = false } = {}) {
+async function refreshJobs() {
   if (pendingRefresh || !mounted) return
   window.clearTimeout(refreshTimer)
   const controller = new AbortController()
@@ -459,16 +468,18 @@ async function refreshJobs({ restore = false } = {}) {
     const result = await publicationService.jobs(controller.signal, props.practice ? 'practice' : 'sandbox')
     if (!mounted || controller.signal.aborted || currentRevision !== jobRevision) return
     jobs.value = result.jobs.filter(job => ((job.run_mode || 'sandbox') === 'practice') === props.practice)
+    historyReady.value = true
     if (currentJob.value) {
       const updatedJob = jobs.value.find(job => job.id === currentJob.value.id)
       if (updatedJob) currentJob.value = updatedJob
-    } else if (restore && !setupInteracted && !route.query.sample && !submitting.value) {
+    } else if (!setupInteracted && !route.query.sample && !submitting.value) {
       const latest = jobs.value.find(isActive) || jobs.value[0]
       if (latest) openJob(latest, false)
     }
     refreshError.value = ''
   } catch {
     if (mounted && !controller.signal.aborted) {
+      historyReady.value = false
       refreshError.value = 'The connection was interrupted. WebHDP will check again automatically.'
     }
   } finally {
@@ -528,7 +539,7 @@ async function submit() {
 onMounted(() => {
   loadSamples()
   loadAvailability()
-  refreshJobs({ restore: true })
+  refreshJobs()
   refreshQueue()
   document.addEventListener('visibilitychange', refreshWhenVisible)
   const navigation = document.getElementById('webhdp-primary-navigation')
