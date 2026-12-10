@@ -1,7 +1,7 @@
 # Future Roadmap And Planned Updates
 
 This roadmap describes work beyond `v0.1.0-alpha.6`. For current capabilities,
-see the [release notes](../../RELEASE_NOTES.md) and
+see the [release notes](https://github.com/Digital-Humanities-Jena/webhdp/blob/main/RELEASE_NOTES.md) and
 [upgrade guide](upgrade_alpha6.md).
 
 ## Planning Principles

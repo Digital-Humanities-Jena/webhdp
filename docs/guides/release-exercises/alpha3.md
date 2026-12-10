@@ -24,7 +24,7 @@ The synthetic images demonstrate data preparation and pair selection. For scient
 | --- | --- |
 | Published metadata and geometry components | Choose a small textured OBJ or GLB from the [Community Component guide](../zenodo_community_components.md#input-layouts-and-interpretation). Compare the reported model/material information and any derived GLB with the source files. |
 | HMSM Studio | Use the [instructional roll scan](../hmsm_components.md#try-the-scan-in-playground). Download `result.mid`, `result.json` and `worker-bundle.zip`. Look for pitches 60, 64, 67, 64, 60, 55 and 48 in scan order. |
-| Shared GPU allocation | With a named grant, attach the held Slurm job to your session. Run one bounded component, check its downloaded outputs, then release the claim. An externally held job can remain active for another authorized claim. [Reservation procedure](https://github.com/Digital-Humanities-Jena/webhdp/blob/v0.1.0-alpha.6/docs/guides/prereserved_gpu_demo.md) |
+| Shared GPU allocation | With a named grant, attach the held Slurm job to your session. Run one bounded component, check its downloaded outputs, then release the claim. An externally held job can remain active for another authorized claim. [Reservation procedure](../prereserved_gpu_demo.md) |
 | WebHDP-Link | Follow the local photo-lab preview with its supplied synthetic data and registered client. Check the consent/pipeline selection, persisted request identity and authorized artifact download. [Connected application setup](../webhdp_link.md) |
 | Recovery after a lost response | Reconnect to the same session and submitted run. Check the existing operation identity before starting another run. Previously produced artifacts remain distinct from original sources. [Recovery recipes](../common-workflow-recipes.md) |
 
@@ -34,4 +34,4 @@ The source checkout includes offline registration, pin and readiness checks. The
 uv run --frozen pytest -q tests/test_historic_reconstruction_integration.py tests/test_workflow_recovery_regressions.py
 ```
 
-[All release exercises](index.md) · [Alpha-3 upgrade guide](https://github.com/Digital-Humanities-Jena/webhdp/blob/v0.1.0-alpha.6/docs/guides/upgrade_alpha3.md)
+[All release exercises](index.md) · [Alpha-3 upgrade guide](../upgrade_alpha3.md)

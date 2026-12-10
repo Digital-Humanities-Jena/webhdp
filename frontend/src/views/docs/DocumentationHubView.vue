@@ -177,7 +177,10 @@
             </div>
 
             <div v-else-if="loadError" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-              {{ loadError }}
+              <p role="status">{{ loadError }}</p>
+              <router-link :to="recoveryGuide" class="mt-2 inline-block font-semibold underline">
+                {{ recoveryGuide === '/docs' ? 'Open all documentation' : 'Find a workflow guide' }}
+              </router-link>
             </div>
 
             <article
@@ -201,6 +204,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import docsService from '@/services/docs.service'
+import { buildApiBaseUrl } from '@/services/apiBase'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -214,6 +218,8 @@ const activeDocument = ref(null)
 const loadingIndex = ref(false)
 const loadingDocument = ref(false)
 const loadError = ref('')
+const recoveryGuide = computed(() => documents.value.some(doc => doc.id === 'workshop-workflows') &&
+  route.params.docId !== 'workshop-workflows' ? '/docs/workshop-workflows' : '/docs')
 
 const searchQuery = ref('')
 const selectedAudience = ref('all')
@@ -221,6 +227,10 @@ const selectedCategory = ref('all')
 let mermaidModule = null
 let mermaidModulePromise = null
 let mermaidRenderToken = 0
+let documentRequest = 0
+
+const docsAssetBase = `${buildApiBaseUrl(import.meta.env.VITE_API_URL || '/api/v1')}/docs/assets/`
+const docPathBase = 'https://webhdp-docs.invalid'
 
 const audienceOrder = ['beginner', 'user', 'operator', 'developer', 'all']
 const categoryOrder = ['start-here', 'workflows', 'account-security', 'reference', 'operations', 'development', 'video-guides']
@@ -295,16 +305,7 @@ const groupedFilteredDocuments = computed(() => {
     .filter(group => group.documents.length)
 })
 
-const pathToDocId = computed(() => {
-  const entries = new Map()
-  documents.value.forEach((doc) => {
-    if (!doc.path || !doc.id) return
-    const normalized = normalizeDocPath(doc.path)
-    entries.set(normalized, doc.id)
-    entries.set(`docs/${normalized}`, doc.id)
-  })
-  return entries
-})
+const pathToDocId = computed(() => new Map(documents.value.map(doc => [doc.path, doc.id])))
 
 const renderedHtml = computed(() => {
   if (!activeDocument.value?.content) return ''
@@ -391,23 +392,6 @@ const formatAudience = (value) => {
 
 const getDocumentById = (docId) => documents.value.find(doc => doc.id === docId) || null
 
-const normalizeDocPath = (value) => {
-  const [rawPath] = String(value || '').split('#', 1)
-  const segments = []
-  rawPath
-    .replace(/^\/+/, '')
-    .split('/')
-    .forEach((segment) => {
-      if (!segment || segment === '.') return
-      if (segment === '..') {
-        segments.pop()
-        return
-      }
-      segments.push(segment)
-    })
-  return segments.join('/')
-}
-
 const slugifyHeading = (value) => {
   return String(value || '')
     .trim()
@@ -420,28 +404,35 @@ const slugifyHeading = (value) => {
     .replace(/^-|-$/g, '')
 }
 
-const resolveInternalDocHref = (href) => {
+const resolveRelativeDocLocation = (href) => {
   const value = String(href || '').trim()
-  if (!value || value.startsWith('#')) return null
-  if (/^(https?:|mailto:|tel:)/i.test(value)) return null
-  if (value.startsWith('/api/')) return null
-
-  const [pathPart, hashPart = ''] = value.split('#')
-  let candidatePath = pathPart
-  if (candidatePath.startsWith('/docs/')) {
-    const docId = candidatePath.replace(/^\/docs\//, '').replace(/^content\//, '')
-    if (getDocumentById(docId)) {
-      return { docId, hash: hashPart ? `#${hashPart}` : '' }
-    }
+  const activePath = activeDocument.value?.path
+  if (!activePath || !value || /^[#/?]|^[a-z][a-z\d+.-]*:/i.test(value)) return null
+  try {
+    const location = new URL(value, `${docPathBase}/docs/${activePath}`)
+    return location.origin === docPathBase && location.pathname.startsWith('/docs/') ? location : null
+  } catch {
+    return null
   }
-  if (candidatePath.startsWith('/')) return null
+}
 
-  const activePath = activeDocument.value?.path || ''
-  const activeDirectory = activePath.includes('/') ? activePath.split('/').slice(0, -1).join('/') : ''
-  const normalizedCandidate = normalizeDocPath(candidatePath)
-  const relativeCandidate = normalizeDocPath(`${activeDirectory}/${candidatePath}`)
-  const docId = pathToDocId.value.get(normalizedCandidate) || pathToDocId.value.get(relativeCandidate)
-  return docId ? { docId, hash: hashPart ? `#${hashPart}` : '' } : null
+const resolveInternalDocHref = (href) => {
+  const [path, hash = ''] = href.split('#', 2)
+  const explicitId = path.match(/^\/docs\/(?:content\/)?([^/]+)$/)?.[1]
+  if (explicitId && getDocumentById(explicitId)) return { docId: explicitId, hash: hash ? `#${hash}` : '' }
+
+  const location = resolveRelativeDocLocation(href)
+  const docId = location && pathToDocId.value.get(location.pathname.slice('/docs/'.length))
+  return docId ? { docId, hash: location.hash } : null
+}
+
+const resolveDocAssetHref = (href) => {
+  if (href.startsWith('/api/v1/docs/assets/')) {
+    return docsAssetBase + href.slice('/api/v1/docs/assets/'.length)
+  }
+  const location = resolveRelativeDocLocation(href)
+  if (!location || !/\.(?:png|jpe?g|gif|webp|svg|mp4|webm|vtt|json|pdf)$/i.test(location.pathname)) return null
+  return docsAssetBase + location.pathname.slice('/docs/'.length) + location.search + location.hash
 }
 
 const decorateDocumentationLinks = (html) => {
@@ -472,10 +463,17 @@ const decorateDocumentationLinks = (html) => {
       return
     }
 
-    if (/^https?:/i.test(href)) {
+    const asset = resolveDocAssetHref(href)
+    if (asset) {
+      anchor.setAttribute('href', asset)
+    } else if (/^https?:/i.test(href)) {
       anchor.setAttribute('target', '_blank')
       anchor.setAttribute('rel', 'noopener noreferrer')
     }
+  })
+  parsed.querySelectorAll('img[src], video[src], audio[src], source[src], track[src]').forEach((element) => {
+    const asset = resolveDocAssetHref(element.getAttribute('src'))
+    if (asset) element.setAttribute('src', asset)
   })
   return parsed.body.innerHTML
 }
@@ -503,6 +501,7 @@ const scrollToHash = async (hash = '') => {
 }
 
 const handleMarkdownClick = async (event) => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   const link = event.target?.closest?.('a[data-doc-id]')
   if (!link) return
   const docId = link.getAttribute('data-doc-id')
@@ -518,19 +517,16 @@ const handleMarkdownClick = async (event) => {
 }
 
 const loadDocumentById = async (docId) => {
-  if (!docId) {
-    activeDocument.value = null
-    return
-  }
-
+  const request = ++documentRequest
+  loadError.value = ''
   const cached = documentCache.value[docId]
   if (cached) {
     activeDocument.value = cached
+    loadingDocument.value = false
     return
   }
 
   loadingDocument.value = true
-  loadError.value = ''
 
   try {
     const response = await docsService.getDocument(docId)
@@ -545,12 +541,14 @@ const loadDocumentById = async (docId) => {
       [docId]: docPayload
     }
 
-    activeDocument.value = docPayload
+    if (request === documentRequest) activeDocument.value = docPayload
   } catch (error) {
-    console.error('Failed to load document content:', error)
-    loadError.value = error?.error?.message || error?.message || 'Failed to load documentation content.'
+    if (request === documentRequest) {
+      activeDocument.value = null
+      loadError.value = error?.error?.message || error?.message || 'Failed to load documentation content.'
+    }
   } finally {
-    loadingDocument.value = false
+    if (request === documentRequest) loadingDocument.value = false
   }
 }
 
@@ -570,6 +568,23 @@ const openDocument = async (doc, useReplace = false) => {
   }
 }
 
+const loadRequestedDocument = async (docId) => {
+  if (!docId) {
+    const landing = getDocumentById('portal') || getDocumentById('user-guide') || documents.value[0]
+    await openDocument(landing, true)
+    return
+  }
+  if (!getDocumentById(docId)) {
+    documentRequest += 1
+    activeDocument.value = null
+    loadingDocument.value = false
+    loadError.value = 'This documentation page is unavailable.'
+    return
+  }
+  await loadDocumentById(docId)
+  await scrollToHash(route.hash)
+}
+
 const initializeDocuments = async () => {
   loadingIndex.value = true
   loadError.value = ''
@@ -585,17 +600,7 @@ const initializeDocuments = async () => {
       return
     }
 
-    const requestedId = route.params.docId
-
-    // Prefer the beginner start-here guide as the Documentation Center landing page.
-    const landingDoc = docs.find(d =>
-      d.id === 'user-guide' ||
-      (d.category === 'start-here' && ['beginner', 'user'].includes(d.audience)) ||
-      (d.title && d.title.toLowerCase().includes('end-to-end user guide'))
-    )
-
-    const defaultDoc = getDocumentById(requestedId) || landingDoc || docs[0]
-    await openDocument(defaultDoc, !requestedId)
+    await loadRequestedDocument(route.params.docId)
   } catch (error) {
     console.error('Failed to load documentation index:', error)
     loadError.value = error?.error?.message || error?.message || 'Failed to load documentation index.'
@@ -609,12 +614,7 @@ watch(
   () => route.params.docId,
   async (docId) => {
     if (!documents.value.length) return
-
-    const candidate = getDocumentById(docId)
-    if (candidate) {
-      await loadDocumentById(candidate.id)
-      await scrollToHash(route.hash)
-    }
+    await loadRequestedDocument(docId)
   }
 )
 

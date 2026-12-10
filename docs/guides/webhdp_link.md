@@ -308,7 +308,7 @@ submitted only through the application or validation script.
 
 First prepare the trusted remote runtime and register its pinned component in
 the isolated HPC-Link service, following the
-[photogrammetry component instructions](../../external_code/webhdp_link_photogrammetry/README.md).
+[photogrammetry component instructions](https://github.com/Digital-Humanities-Jena/webhdp/blob/main/external_code/webhdp_link_photogrammetry/README.md).
 The launcher requires an already running, operator-configured loopback gateway;
 it does not install or start that service. Keep the normal HMSM prerequisites
 above, because live mode also installs the base examples.
@@ -447,7 +447,7 @@ scans, parameters discovered from the publication, one queued run per scan,
 optional hosted progress, verified downloads and explicit generated-MIDI import
 for comparison. Refreshing loses unsubmitted files and unfinished local batch
 retry state; accepted jobs remain in WebHDP and can be reopened after reconnecting.
-The [central HMSM component](../../external_code/webhdp_link_hmsm/README.md)
+The [central HMSM component](https://github.com/Digital-Humanities-Jena/webhdp/blob/main/external_code/webhdp_link_hmsm/README.md)
 freezes eleven roll profiles and performs CPU optical extraction. It can run
 in an operator-managed allocation; scan extraction does not require a GPU.
 

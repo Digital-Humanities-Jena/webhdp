@@ -208,7 +208,7 @@ The benchmark scans real small GLBs and measures progress/elapsed time while
 injecting unrelated inventory records. Inventory is loaded once per check, and
 source hashes remain fresh. Large-model and deployment storage throughput need
 separate measurement. CPU LOD corpus and disconnected deployment gates are in
-[`external_code/geometric_lod_generator/validation/README.md`](../../external_code/geometric_lod_generator/validation/README.md).
+[`external_code/geometric_lod_generator/validation/README.md`](https://github.com/Digital-Humanities-Jena/webhdp/blob/main/external_code/geometric_lod_generator/validation/README.md).
 
 ## 10. Common Contribution Recipes
 

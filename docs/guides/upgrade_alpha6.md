@@ -41,4 +41,4 @@ uv run --frozen python -m pytest -q tests/test_hdm_deposit.py tests/test_deposit
 uv run --frozen python hpc-link/tests/test_zenodo_draft_job.py
 ```
 
-Use the release procedure for the complete backend, frontend, browser, gateway and packaging checks. [Publishing](../../PUBLISHING.md)
+Use the release procedure for the complete backend, frontend, browser, gateway and packaging checks. [Publishing](https://github.com/Digital-Humanities-Jena/webhdp/blob/main/PUBLISHING.md)

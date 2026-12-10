@@ -13,6 +13,8 @@ This documentation is organized by audience and task:
 
 ## Start Here
 
+On the hosted site, **Guides** opens the workshop workflows. Choose **More → Help → All documentation** to reach this documentation portal. Search titles and descriptions, or filter by audience or category.
+
 - [Workshop workflows by task and role](guides/workshop/index.md)
 - [Release exercises for Alpha-2 through Alpha-6](guides/release-exercises/index.md)
 - [Deposit layouts, manifests and collection indexes](guides/deposit_manifests.md)
@@ -91,7 +93,7 @@ This documentation is organized by audience and task:
 | HDPC schema | Canonical `.hdpc` SQLite schema, migration rules, and export boundaries | [HDPC Schema](architecture/hdpc_schema.md) |
 | API | Complete WebHDP endpoint reference | [WebHDP API Reference](api/webhdp_api_reference.md) |
 | API usage | Practical request/response examples | [WebHDP API Examples](api/webhdp_api_examples.md) |
-| API contract | Generated OpenAPI route inventory | [OpenAPI JSON](/api/v1/docs/assets/api/openapi.json) |
+| API contract | Generated OpenAPI route inventory | [OpenAPI JSON](api/openapi.json) |
 | Public embeds | Public record pages and oEmbed integration | [WebHDP API Reference](api/webhdp_api_reference.md), [Release Walkthrough Videos](guides/video_guides/release_walkthroughs.md) |
 | Zenodo credentials | Named encrypted keys, live validation, sharing, active selection, and compatibility routes | [Zenodo API Keys](guides/zenodo_api_keys.md), [Security and Credentials](guides/security_and_credentials.md), [WebHDP API Reference](api/webhdp_api_reference.md) |
 | Zenodo account retrieval | Retrieve published records and drafts from an accessible Zenodo key into persistent explorer-only `.hdpc` collections with incremental follow-up, search, export, scheduling, and compaction | [Zenodo Account Deep Retrieval](guides/zenodo_account_retrieval.md), [WebHDP API Reference](api/webhdp_api_reference.md) |
@@ -137,7 +139,7 @@ This documentation is organized by audience and task:
 - [Renderer Configuration](renderer_configuration.md)
 - [HDPC Schema](architecture/hdpc_schema.md)
 - [External Standards Links](standards_links.md)
-- [Generated OpenAPI Contract](/api/v1/docs/assets/api/openapi.json)
+- [Generated OpenAPI Contract](api/openapi.json)
 - [System Architecture](architecture/system_architecture.md)
 - [WebHDP API Examples](api/webhdp_api_examples.md)
 

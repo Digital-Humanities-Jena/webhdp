@@ -79,6 +79,8 @@ Path parameters:
 
 The endpoint does not expose WebHDP session IDs or local record IDs. It derives title, creators, DOI, file list, thumbnail candidates, and 3D preview eligibility from public Zenodo metadata.
 
+The `files` array lists the files visible to an anonymous reader and `file_count` counts those entries. Each entry has a `filename`, a byte `size` when Zenodo supplies one, and a `download_url` for the requested edition. `links.content` contains the same download URL and `links.self` identifies that file's Zenodo API resource. WebHDP links to the repository for the bytes. A record with public metadata and restricted, closed or embargoed files has `files_restricted: true`, an empty file list, and no thumbnail or model file URLs.
+
 Example response:
 ```json
 {
@@ -94,6 +96,28 @@ Example response:
     "embed_url": "https://webhdp.example.org/embed/records/zenodo/12345",
     "oembed_url": "https://webhdp.example.org/api/v1/oembed?url=...&format=json",
     "thumbnail_url": "https://zenodo.org/api/records/12345/files/model_preview.png/content",
+    "file_count": 2,
+    "files_restricted": false,
+    "files": [
+      {
+        "filename": "model.glb",
+        "size": 2048,
+        "download_url": "https://zenodo.org/api/records/12345/files/model.glb/content",
+        "links": {
+          "content": "https://zenodo.org/api/records/12345/files/model.glb/content",
+          "self": "https://zenodo.org/api/records/12345/files/model.glb"
+        }
+      },
+      {
+        "filename": "model_preview.png",
+        "size": 512,
+        "download_url": "https://zenodo.org/api/records/12345/files/model_preview.png/content",
+        "links": {
+          "content": "https://zenodo.org/api/records/12345/files/model_preview.png/content",
+          "self": "https://zenodo.org/api/records/12345/files/model_preview.png"
+        }
+      }
+    ],
     "model_preview": {
       "is_3d_record": true,
       "can_inline_preview": true,

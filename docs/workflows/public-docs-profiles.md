@@ -30,10 +30,10 @@ Entry points:
 - API: `/api/v1/docs/assets/<path:asset_path>`
 
 Workflow:
-1. Open the documentation center.
-2. Browse the generated document index.
-3. Open an individual document.
-4. Load documentation assets such as videos or images.
+1. Use **Guides** from the main navigation to find a task-based workflow, or **More → Help → All documentation** to open the full portal.
+2. Search titles and descriptions or filter the index by audience or category.
+3. Open a document. Copy its address to share the same page or section.
+4. Open any diagrams, videos or downloads referenced by the document.
 
 Complete when:
 - The target document content and any needed assets are visible.
@@ -113,7 +113,7 @@ Complete when:
 
 ## Failure And Recovery
 
-- Missing documentation content should be fixed through the docs catalog or file path.
+- If an old documentation link is unavailable, follow **Find a workflow guide** or open the full portal and search for the new title. Maintainers should verify both the catalog entry and its Markdown path before publishing a new link.
 - Public record failures should distinguish missing Zenodo data from presentation fallback issues.
 - oEmbed failures should verify the supplied public record URL and supported format.
 - Profile visibility bugs should be checked against role, ownership, and public-field rules.

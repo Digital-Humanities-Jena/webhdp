@@ -9,6 +9,8 @@ Canonical source repository:
 
 **[WebHDP v0.1.0-alpha.6](https://github.com/Digital-Humanities-Jena/webhdp/releases/tag/v0.1.0-alpha.6)** · [Zenodo software archive](https://doi.org/10.5281/zenodo.24698205) · [Release notes](RELEASE_NOTES.md) · [Upgrade guide](docs/guides/upgrade_alpha6.md)
 
+New to WebHDP? Choose **Guides** on the hosted site for hands-on workflows covering 3D preparation, Europeana metadata, catalogue batches and deposit reuse. [Hosted workshop guides](https://hdp.3drepo.eu/docs/workshop-workflows) · [Guides in this repository](docs/guides/workshop/index.md)
+
 ## What WebHDP Does
 
 WebHDP helps cultural-heritage and heritage-science teams turn heterogeneous

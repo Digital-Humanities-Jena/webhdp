@@ -17,7 +17,7 @@ the exact job to share, so WebHDP does not list other jobs visible to the SSH
 account.
 The demo needs matching deployed versions. An earlier WebHDP or HPC-Link
 release that only supports new job requests cannot register a running job.
-[University of Jena HPC access](https://www.uni-jena.de/en/22210/scientific-computing-and-data-science)
+[University of Jena Draco cluster and access](https://www.uni-jena.de/en/403942/hpc-cluster-draco)
 
 ## Prepare the release and the gateway
 

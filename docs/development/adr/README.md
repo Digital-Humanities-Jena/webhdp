@@ -6,11 +6,11 @@ Architecture Decision Records (ADRs) explain why WebHDP is shaped the way it is.
 
 | ADR | Decision | Status |
 |---|---|---|
-| `0001-upload-scan-submit-lifecycle.md` | Upload stops at `scanned`; submit owns first record creation | Accepted |
-| `0002-hdpc-session-state.md` | `.hdpc` files are canonical session project state | Accepted |
-| `0003-route-service-layering.md` | Routes stay thin; services own business rules | Accepted |
-| `0004-inline-celery-mode.md` | Inline task mode exists for local and constrained deployments | Accepted |
-| `0005-generated-api-contract.md` | OpenAPI route inventory is generated from Flask route map | Accepted |
+| [Upload, scan and submit](0001-upload-scan-submit-lifecycle.md) | Upload stops at `scanned`. Submit owns first record creation. | Accepted |
+| [HDPC session state](0002-hdpc-session-state.md) | `.hdpc` files hold canonical session project state. | Accepted |
+| [Route and service boundaries](0003-route-service-layering.md) | Services own business rules. | Accepted |
+| [Inline task execution](0004-inline-celery-mode.md) | Inline task mode supports local and constrained deployments. | Accepted |
+| [Generated API contract](0005-generated-api-contract.md) | The Flask route map generates the OpenAPI route inventory. | Accepted |
 
 ## ADR Template
 

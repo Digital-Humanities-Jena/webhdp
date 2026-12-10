@@ -491,4 +491,73 @@ describe('DocumentationHubView', () => {
       host.remove()
     }
   })
+
+  it('resolves links using the source directory and serves relative document assets from the API', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://api.example.test')
+    const guide = {
+      id: 'release-walkthrough',
+      title: 'Release Walkthrough',
+      category: 'workflows',
+      audience: 'all',
+      path: 'guides/workshop/example.md',
+    }
+    mocked.route.params = { docId: guide.id }
+    mocked.docsService.listDocuments.mockResolvedValue({
+      data: { documents: [
+        guide,
+        { ...guide, id: 'portal', path: 'README.md' },
+        { ...guide, id: 'workshop-workflows', path: 'guides/workshop/README.md' },
+      ] },
+    })
+    mocked.docsService.getDocument.mockResolvedValue({
+      data: { document: {
+        ...guide,
+        content: [
+          '[Workshop index](README.md#workshop-order)',
+          '![Workflow](../../graphics/workflow.svg)',
+          '[OpenAPI contract](../../api/openapi.json?download=1)',
+          '<video controls><source src="/api/v1/docs/assets/assets/walkthrough.webm"></video>',
+          '[Outside docs](../../../private.json)',
+          '[External diagram](https://media.example.test/workflow.svg)',
+        ].join('\n\n'),
+      } },
+    })
+
+    try {
+      const wrapper = mount(DocumentationHubView, { global: { stubs: { RouterLink: RouterLinkStub } } })
+      await flushPromises()
+
+      expect(wrapper.get('.doc-markdown a').attributes('href')).toBe('/docs/workshop-workflows#workshop-order')
+      expect(wrapper.get('.doc-markdown img').attributes('src')).toBe('https://api.example.test/api/v1/docs/assets/graphics/workflow.svg')
+      expect(wrapper.get('.doc-markdown a[href$="openapi.json?download=1"]').attributes('href'))
+        .toBe('https://api.example.test/api/v1/docs/assets/api/openapi.json?download=1')
+      expect(wrapper.get('.doc-markdown source').attributes('src')).toBe('https://api.example.test/api/v1/docs/assets/assets/walkthrough.webm')
+      expect(wrapper.get('.doc-markdown a[href="../../../private.json"]').exists()).toBe(true)
+      expect(wrapper.get('.doc-markdown a[href="https://media.example.test/workflow.svg"]').attributes('rel')).toBe('noopener noreferrer')
+      wrapper.unmount()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('keeps an unavailable deep link visible with a path back to the workshop guides', async () => {
+    mocked.route.params = { docId: 'old-guide' }
+    mocked.docsService.listDocuments.mockResolvedValue({
+      data: { documents: [{
+        id: 'workshop-workflows',
+        title: 'WebHDP Workshop Workflows',
+        category: 'start-here',
+        audience: 'all',
+        path: 'guides/workshop/index.md',
+      }] },
+    })
+
+    const wrapper = mount(DocumentationHubView, { global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toBe('This documentation page is unavailable.')
+    expect(wrapper.get('a[href="/docs/workshop-workflows"]').text()).toBe('Find a workflow guide')
+    expect(mocked.router.push).not.toHaveBeenCalled()
+    expect(mocked.docsService.getDocument).not.toHaveBeenCalled()
+  })
 })
