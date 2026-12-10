@@ -1,5 +1,7 @@
 # WebHDP Release Notes
 
+[Work through the Alpha-2 to Alpha-6 examples](docs/guides/release-exercises/index.md) using the supplied inputs and expected results.
+
 ## 0.1.0-alpha.6 - 2026-12-02
 
 - Choose individual or grouped deposits in Submit. One campaign can define several named deposits. Each grouped deposit has one edition and one publication outcome. Its members retain their own catalogue identifiers, attachments and per-entity metadata reports.

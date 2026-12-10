@@ -8,6 +8,7 @@ For an exhaustive inventory of UI, API, background job, native pipeline, and ope
 
 | Goal | Start Here | Complete When |
 |---|---|---|
+| Learn or verify a feature introduced in an alpha update | [Release exercises for Alpha-2 through Alpha-6](release-exercises/index.md) | The chosen fixture produces its expected output, evidence or diagnostic. |
 | Learn WebHDP with a sample model | **Getting started** and the [3D tutorial](model_publication.md#practise-with-the-3d-tutorial) | You can follow the queue, inspect texture repairs and metadata mapping, and download the prepared GLB. |
 | Set up a personal account for publication or collaboration | **Getting started → Open account setup** and [Guided account setup](../workflows/access-setup-identity.md#guided-account-setup) | You can check the key or workspace status for your intended workflow and return to setup whenever it changes. |
 | Check what your account can access and which limits apply | [Account access, usage and limits](account_usage.md) | You can see your own usage and manage queued or idle HPC requests. |
