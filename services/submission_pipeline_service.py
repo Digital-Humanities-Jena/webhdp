@@ -36,9 +36,10 @@ from services.hdpc_local_service import (
     inspect_hdpc_project,
 )
 from services.publishing_context_service import PublishingContextService, pipeline_needs_zenodo
-from services.zenodo_metadata_normalizer import normalize_zenodo_metadata
+from services.zenodo_metadata_normalizer import explicit_zenodo_access_error, normalize_zenodo_metadata
 from services.zenodo_config_service import ZenodoConfigService
 from services.historic_reconstruction_templates import HISTORIC_COMPONENT_KEYS
+from services.edm_service import EdmService
 from services.zenodo_component_templates import ZENODO_COMPONENT_KEYS
 
 logger = logging.getLogger(__name__)
@@ -358,7 +359,7 @@ def _extract_standard_mapping(lod_mapping: Any, standard_id: str, modality_id: s
     return {}
 
 
-def _infer_lod_modality(filename: str, metadata: Dict[str, Any]) -> str:
+def _infer_lod_modality(filename: str, metadata: Dict[str, Any], *, content_types=None) -> str:
     edm_type = str((metadata or {}).get("edm_type_override", "")).strip().upper()
     edm_map = {
         "3D": "3d",
@@ -370,17 +371,15 @@ def _infer_lod_modality(filename: str, metadata: Dict[str, Any]) -> str:
     if edm_type in edm_map:
         return edm_map[edm_type]
 
-    ext = os.path.splitext(filename)[1].lower()
-    if ext in {".glb", ".gltf", ".obj", ".fbx", ".stl", ".ply", ".dae", ".3ds", ".blend"}:
-        return "3d"
-    if ext in {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".svg"}:
-        return "image"
-    if ext in {".mp3", ".wav", ".ogg", ".flac", ".aac", ".m4a"}:
-        return "sound"
-    if ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".wmv"}:
-        return "video"
-    if ext in {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf", ".odt"}:
-        return "text"
+    if content_types is None:
+        content_types = EdmService().get_file_content_types()
+    ext = os.path.splitext(filename)[1].lower().lstrip('.')
+    inferred = {
+        '3d_model': '3d', 'image': 'image', 'audio': 'sound',
+        'video': 'video', 'document': 'text', 'data': 'text',
+    }.get(content_types.get(ext))
+    if inferred:
+        return inferred
 
     upload_type = (metadata or {}).get("upload_type")
     resource_type = (metadata or {}).get("resource_type")
@@ -394,7 +393,7 @@ def _infer_lod_modality(filename: str, metadata: Dict[str, Any]) -> str:
         "publication": "text",
         "presentation": "text",
     }
-    return upload_map.get(upload_type, "3d")
+    return upload_map.get(upload_type, "text")
 
 
 def _has_non_empty_value(value: Any) -> bool:
@@ -816,6 +815,7 @@ def prepare_submission_sources(db_session, local_file_paths, execution_items, re
     batch_shared_zenodo_metadata, batch_item_defaults = _split_batch_shared_zenodo_metadata(shared_zenodo_metadata)
 
     lod_mapping_config = shared_zenodo_metadata.get("lod_mapping") if isinstance(shared_zenodo_metadata, dict) else None
+    content_types = EdmService().get_file_content_types() if lod_mapping_config else None
     lod_msf_path = shared_zenodo_metadata.get("msf_path") or lod_snapshot["profile"].get("file_path")
     lod_msf_candidates = _resolve_lod_msf_candidates(
         hdpc_path,
@@ -946,7 +946,7 @@ def prepare_submission_sources(db_session, local_file_paths, execution_items, re
         if lod_mapping_config and lod_row is None:
             raise FileProcessingError(f"No metadata row matches {resolved_relative_path or filename}. Use the exact relative source path in the MSF.")
         if lod_row is not None and lod_mapping_config:
-            modality = _infer_lod_modality(filename, zenodo_metadata)
+            modality = _infer_lod_modality(filename, zenodo_metadata, content_types=content_types)
             zenodo_mapping_for_modality = _extract_standard_mapping(
                 lod_mapping_config,
                 "zenodo",
@@ -974,6 +974,10 @@ def prepare_submission_sources(db_session, local_file_paths, execution_items, re
             and not k.startswith("_")
             and k not in INTERNAL_ZENODO_KEYS
         }
+        if require_metadata:
+            access_error = explicit_zenodo_access_error(raw_submission_metadata)
+            if access_error:
+                raise FileProcessingError(access_error)
         fallback_creators = _derive_batch_fallback_creators(zenodo_metadata, batch_item_defaults) if uses_per_file_metadata else None
         supplied_creators = normalize_zenodo_metadata(raw_submission_metadata, apply_defaults=False).get('creators') or fallback_creators or []
         zenodo_submission_metadata = normalize_zenodo_metadata(

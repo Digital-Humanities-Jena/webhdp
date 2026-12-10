@@ -89,7 +89,7 @@ class EdmService:
             # 3D Models
             'obj': '3d_model', 'stl': '3d_model', 'fbx': '3d_model', 'gltf': '3d_model',
             'glb': '3d_model', 'ply': '3d_model', 'dae': '3d_model', '3ds': '3d_model',
-            'blend': '3d_model', 'c4d': '3d_model', 'max': '3d_model',
+            'blend': '3d_model', 'c4d': '3d_model', 'max': '3d_model', 'usdz': '3d_model',
             # Images
             'jpg': 'image', 'jpeg': 'image', 'png': 'image', 'gif': 'image',
             'webp': 'image', 'tiff': 'image', 'tif': 'image', 'bmp': 'image',
@@ -98,11 +98,14 @@ class EdmService:
             'mp4': 'video', 'avi': 'video', 'mov': 'video', 'mkv': 'video',
             'webm': 'video', 'wmv': 'video',
             # Audio
-            'mp3': 'audio', 'wav': 'audio', 'flac': 'audio', 'ogg': 'audio',
+            'mp3': 'audio', 'wav': 'audio', 'wave': 'audio', 'flac': 'audio', 'ogg': 'audio',
+            'oga': 'audio', 'opus': 'audio', 'aac': 'audio', 'm4a': 'audio',
+            'aif': 'audio', 'aiff': 'audio', 'aifc': 'audio',
             # Documents
             'pdf': 'document', 'doc': 'document', 'docx': 'document', 'txt': 'document',
+            'md': 'document', 'rtf': 'document', 'odt': 'document',
             # Data
-            'csv': 'data', 'json': 'data', 'xml': 'data',
+            'csv': 'data', 'json': 'data', 'xml': 'data', 'mid': 'data', 'midi': 'data',
         }
 
         self.PRIMARY_FILE_PRIORITY = {
@@ -711,15 +714,12 @@ class EdmService:
         Determine content type category from filename.
         Returns: '3d_model', 'image', 'video', 'audio', 'document', 'data', 'other'
         """
-        ext = self._get_file_extension(filename)
+        return self.get_file_content_types().get(self._get_file_extension(filename), 'other')
 
-        # Load dynamic configuration if available
-        config = self._get_modality_config()
-        extension_mapping = self.FILE_TYPE_BY_EXTENSION
-        if config and "extensions" in config:
-            extension_mapping = {**extension_mapping, **config["extensions"]}
-
-        return extension_mapping.get(ext, 'other')
+    def get_file_content_types(self):
+        config = self._get_modality_config() or {}
+        overrides = config.get('extensions') or {}
+        return {**self.FILE_TYPE_BY_EXTENSION, **overrides} if overrides else self.FILE_TYPE_BY_EXTENSION
 
     def _select_smart_primary_file(self, files: list, zenodo_metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
@@ -2581,7 +2581,10 @@ class EdmService:
         if not license_id:
             return "http://rightsstatements.org/vocab/CNE/1.0/"
 
-        license_id = license_id.lower()
+        if isinstance(license_id, dict):
+            license_id = license_id.get('id')
+        value = str(license_id or '').strip()
+        license_id = value.lower()
 
         # Extended mapping including versions
         mapping = {
@@ -2626,8 +2629,8 @@ class EdmService:
              mapping.update(config["licenses"])
 
         # If it looks like a URI, just return it
-        if license_id.startswith("http"):
-            return license_id
+        if license_id.startswith(("https://", "http://")):
+            return value
 
         return mapping.get(license_id, "http://rightsstatements.org/vocab/CNE/1.0/") # Default to CNE if unknown
 

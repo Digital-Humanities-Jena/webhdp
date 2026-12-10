@@ -10,7 +10,7 @@ from database.models import Session as DBSession, UserMetadata
 from routes.access_helpers import get_session_with_permission
 from services.mets_service import MetsService
 from services.msf_service import MSFService
-from .lod_mapping_helpers import build_pipeline_aligned_lod_metadata, record_for_metadata_row
+from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, record_for_metadata_row
 
 logger = logging.getLogger(__name__)
 mets_bp = Blueprint("mets", __name__)
@@ -124,6 +124,8 @@ def test_mapping():
             session_id=session_row.id if session_row else None,
             with_provenance=True,
             zenodo_mapping=data.get("zenodo_mapping"),
+            standard="mets",
+            expected_modality=data.get("modality"),
         )
 
         # 3. Render Template
@@ -139,7 +141,7 @@ def test_mapping():
         if not xml_output:
             return APIResponse.error("Failed to render METS template", 500)
 
-        validation = mets_service.validate_mets_xml(xml_output)
+        validation = add_sample_rights_messages(mets_service.validate_mets_xml(xml_output), metadata, provenance)
 
         return APIResponse.success(
             data={

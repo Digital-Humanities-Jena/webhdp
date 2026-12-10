@@ -22,7 +22,7 @@ from services.metadata_workflow_service import get_metadata_workflow_contract
 from services.publishing_context_service import PublishingContextService
 from services.zenodo_config_service import ZenodoConfigService
 from services.zenodo_metadata_normalizer import normalize_zenodo_metadata as shared_normalize_zenodo_metadata
-from .lod_mapping_helpers import build_pipeline_aligned_lod_metadata
+from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata
 
 logger = logging.getLogger(__name__)
 metadata_bp = Blueprint("metadata", __name__)
@@ -374,17 +374,18 @@ def test_zenodo_mapping():
             msf_profile=msf_profile,
             session_id=session_row.id if session_row else None,
             with_provenance=True,
+            standard="zenodo",
+            expected_modality=data.get("modality"),
         )
         mapped_metadata = normalize_zenodo_metadata(mapped_metadata)
-        community_cfg = ZenodoConfigService.get_community_override_config()
-        mapped_metadata = (
-            publishing_context_service.apply_community_policy(session_row, mapped_metadata)
-            if session_row
-            else ZenodoConfigService.apply_community_override(mapped_metadata)
-        )
+        community_cfg = _community_override_for_session(session_row)
+        input_communities = mapped_metadata.get("communities")
+        mapped_metadata = publishing_context_service.apply_community_policy(session_row, mapped_metadata)
 
         if community_cfg.get("enabled"):
             provenance["communities"] = {"source": "default", "field": "Administrator policy"}
+        elif mapped_metadata.get("communities") != input_communities:
+            provenance["communities"] = {"source": "default", "field": "Institution community defaults"}
         validation_payload = {"metadata": mapped_metadata}
         errors = validate_zenodo_metadata(validation_payload)
         warnings = []
@@ -393,6 +394,12 @@ def test_zenodo_mapping():
                 f"Zenodo community is forced by admin setting to '{community_cfg.get('community')}'."
             )
 
+        validation = add_sample_rights_messages(
+            {"valid": not errors, "errors": errors, "warnings": warnings,
+             "details": {"scope": "Local Zenodo metadata checks. The repository has not checked this sample."}},
+            mapped_metadata,
+            provenance,
+        )
         return APIResponse.success(
             data={
                 "metadata": mapped_metadata,
@@ -402,11 +409,7 @@ def test_zenodo_mapping():
                 "community_override": community_cfg,
                 "row_index_used": row_index,
                 "msf_profile": msf_profile,
-                "validation": {
-                    "valid": len(errors) == 0,
-                    "errors": errors,
-                    "warnings": warnings,
-                },
+                "validation": validation,
             },
             message="Zenodo mapping test completed",
         )
@@ -442,8 +445,21 @@ def save_file_metadata(file_id):
 @jwt_required()
 def get_zenodo_community_override():
     """Return effective community override so workflows can indicate active hardcoding."""
-    config = ZenodoConfigService.get_community_override_config()
-    return APIResponse.success(data={"config": config})
+    session = None
+    requested_session = request.args.get("session_id")
+    if requested_session is not None:
+        if not requested_session.isascii() or not requested_session.isdecimal():
+            return APIResponse.validation_error("session_id must be an integer")
+        session, _, error_response = get_session_with_permission(int(requested_session), permission="view")
+        if error_response:
+            return error_response
+    return APIResponse.success(data={"config": _community_override_for_session(session)})
+
+
+def _community_override_for_session(session):
+    if session and session.institution_id:
+        return {"enabled": False, "community": None}
+    return ZenodoConfigService.get_community_override_config()
 
 
 @metadata_bp.route("/file/<int:file_id>", methods=["GET"])

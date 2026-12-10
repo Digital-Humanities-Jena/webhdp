@@ -58,7 +58,7 @@ it('keeps genuine failed checks visible', async () => {
   } : { xml: '<rdf/>' } }))
   const wrapper = mountSelection()
   await flushPromises()
-  expect(wrapper.text()).toContain('Issues Found')
+  expect(wrapper.text()).toContain('Issues found in the sample')
   expect(wrapper.text()).toContain('Schema has an unexpected property')
   expect(wrapper.findAll('div.flex.flex-col.items-center.justify-center').map(check => check.findAll('span').map(label => label.text()))).toEqual([
     ['Basic', 'PASS'], ['Xsd', 'FAIL'],

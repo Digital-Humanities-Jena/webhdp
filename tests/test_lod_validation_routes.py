@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 import pandas as pd
+import pytest
 from flask import Flask
 from flask_jwt_extended import JWTManager, create_access_token
 
@@ -11,6 +12,7 @@ from routes.iiif_routes import iiif_bp
 from routes.mets_routes import mets_bp
 from routes.tools_routes import tools_bp
 from services.cloud_upload_service import STORAGE_MODE_LOCAL
+from services.msf_service import MSFService
 
 
 class _DummyProjectService:
@@ -271,6 +273,85 @@ def test_iiif_mapping_preview_uses_audio_modality_and_timeline(tmp_path, monkeyp
     timeline = json.loads(preview["json"])["items"][0]
     assert timeline["id"] == "https://example.org/timelines/1"
     assert timeline["duration"] == 15.25
+
+
+@pytest.mark.parametrize("standard", ["edm", "iiif", "mets", "cidoc_crm", "jsonld", "zenodo"])
+def test_real_previews_use_the_matching_modality_and_preserve_catalogue_rights(tmp_path, monkeypatch, standard):
+    from database.lod_template_bootstrap import ensure_default_lod_templates
+    from database.models import BatchFileMetadata, LodStandard, LodTemplate, Session, User
+    from routes import metadata_routes
+
+    app = _make_app()
+    app.config.update(SQLALCHEMY_DATABASE_URI="sqlite:///:memory:", JWT_SECRET_KEY="metadata-preview-integration-fixture-secret")
+    db.init_app(app)
+    app.register_blueprint(edm_bp, url_prefix="/api/v1/edm")
+    app.register_blueprint(iiif_bp, url_prefix="/api/v1/iiif")
+    app.register_blueprint(mets_bp, url_prefix="/api/v1/mets")
+    app.register_blueprint(metadata_routes.metadata_bp, url_prefix="/api/v1/metadata")
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    sheet = uploads / "upload.msf.csv"
+    sheet.write_text(
+        "Filename,Title,Description,Creator,License,Access Right,Access Conditions,Creation Date\n"
+        "media/model.glb,Model,Three-dimensional model of the collection item.,Archive,cc-by-4.0,open,,1981-01-03\n"
+        "media/portrait.jpg,Portrait,Photograph of the catalogued collection item.,Archive,cc-by-nc-4.0,restricted,Ask the museum,1979-02-04\n",
+        encoding="utf-8",
+    )
+    with app.app_context():
+        db.create_all()
+        ensure_default_lod_templates()
+        user = User(email="catalogue@example.org")
+        user.set_password("catalogue-preview-test")
+        db.session.add(user)
+        db.session.flush()
+        session = Session(user_id=user.id, session_dir=str(tmp_path))
+        db.session.add(session)
+        db.session.flush()
+        service = MSFService()
+        rows, profile = service.parse_msf_file_with_profile(str(sheet))
+        extracted = service.get_metadata_for_file(rows, "media/portrait.jpg", profile["filename_column"])
+        assert extracted["access_right"] == "restricted"
+        assert extracted["license"] == "cc-by-nc-4.0"
+        db.session.add(BatchFileMetadata(session_id=session.id, filename="media/portrait.jpg", metadata_json=json.dumps(extracted)))
+        db.session.commit()
+        template = LodTemplate.query.filter_by(standard=LodStandard.EDM, is_default=True).one()
+        session_id, template_id = session.id, template.id
+        route_modules = (edm_routes, iiif_routes, mets_routes, metadata_routes)
+        for module in route_modules:
+            monkeypatch.setattr(module, "get_session_with_permission", lambda *args, **kwargs: (db.session.get(Session, session_id), None, None))
+
+    endpoints = {"cidoc_crm": "edm/test-linked-mapping", "jsonld": "edm/test-linked-mapping", "zenodo": "metadata/test-mapping"}
+    endpoint = "/api/v1/" + endpoints.get(standard, f"{standard}/test-mapping")
+    key = "label" if standard == "iiif" else "zenodo:title" if standard == "zenodo" else "dc:title"
+    payload = {
+        "session_id": session_id,
+        "msf_path": str(sheet),
+        "row_index": 1,
+        "standard": standard,
+        "template_id": template_id if standard == "edm" else None,
+        "modality": "3d",
+        "mapping_config": {standard: {
+            "3d": {key: {"source": "static", "value": "Wrong 3D rule"}},
+            "image": {key: {"source": "msf", "field": "title"}},
+        }},
+        "zenodo_record": {"id": 12345, "links": {"html": "https://sandbox.zenodo.org/records/12345"}},
+    }
+    client = app.test_client()
+    headers = _auth_headers(app)
+    response = client.post(endpoint, headers=headers, json=payload)
+    assert response.status_code == 400
+    assert "IMAGE mapping" in response.get_data(as_text=True)
+    response = client.post(endpoint, headers=headers, json={**payload, "modality": "image"})
+    assert response.status_code == 200, response.json
+    sample = response.json["data"]
+    assert sample["validation"]["valid"], sample["validation"]
+    assert sample["metadata"]["title"] == "Portrait"
+    assert sample["metadata"]["access_right"] == "restricted"
+    assert sample["metadata"]["license"] == "cc-by-nc-4.0"
+    field = "json" if standard in ("iiif", "jsonld") else "xml"
+    content = json.dumps(sample["payload"]) if standard == "zenodo" else sample[field]
+    assert "Portrait" in content and "Wrong 3D rule" not in content
+    assert ("licenses/by-nc/4.0/" in content if standard in ("edm", "iiif", "cidoc_crm", "jsonld") else "cc-by-nc-4.0" in content)
 
 
 def test_edm_test_mapping_returns_validation_and_repair_flag(tmp_path, monkeypatch):

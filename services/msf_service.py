@@ -94,6 +94,8 @@ class MSFService:
             "affiliation": "creator affiliation",
             "date": "dcterms:created",
             "created": "dcterms:created",
+            "creation_date": "dcterms:created",
+            "date_created": "dcterms:created",
             "dcterms_created": "dcterms:created",
             "edm:intendedusage": "intended usage",
             "intendedusage": "intended usage",
@@ -1363,6 +1365,10 @@ class MSFService:
 
         # Helper to get value from Zenodo record using dot notation or nested keys
         def get_zenodo_value(path: str):
+            if not isinstance(path, str) or not path:
+                return None
+            if '.' not in path and path not in zenodo_record:
+                return (zenodo_record.get('metadata') or {}).get(path)
             curr = zenodo_record
             for key in path.split('.'):
                 if isinstance(curr, dict):
@@ -1477,6 +1483,8 @@ class MSFService:
         derived_cho_created_value = None
 
         for tag, config in mapping_config.items():
+            if not isinstance(config, dict):
+                raise ValueError(f'Mapping rule for {tag} must be an object')
             key = TAG_TO_KEY.get(tag, tag.split(':')[-1] if ':' in tag else tag)
             source = config.get("source")
             field = config.get("field")
@@ -1610,21 +1618,9 @@ class MSFService:
         if raw_data.get("description"):
             metadata["description"] = raw_data["description"]
 
-        # Handle publication_date
-        if raw_data.get("publication_date"):
-            date_str = raw_data["publication_date"]
-            try:
-                # Try to parse and format as YYYY-MM-DD
-                if "-" in date_str:
-                    parsed = datetime.strptime(date_str, "%Y-%m-%d")
-                    metadata["publication_date"] = parsed.strftime("%Y-%m-%d")
-                else:
-                    # Fallback to current date
-                    metadata["publication_date"] = datetime.now().strftime("%Y-%m-%d")
-            except Exception:
-                metadata["publication_date"] = datetime.now().strftime("%Y-%m-%d")
-        else:
-            metadata["publication_date"] = datetime.now().strftime("%Y-%m-%d")
+        for field in ("cho_created", "publication_date", "access_right", "license", "embargo_date", "access_conditions"):
+            if raw_data.get(field):
+                metadata[field] = raw_data[field]
 
         # Handle upload_type
         if raw_data.get("upload_type"):
@@ -1664,10 +1660,6 @@ class MSFService:
         if raw_data.get("keywords"):
             keywords = [k.strip() for k in raw_data["keywords"].split(",") if k.strip()]
             metadata["keywords"] = keywords
-
-        # Default access right
-        metadata["access_right"] = "open"
-        metadata["license"] = "cc-by-4.0"
 
         # Pass through 3D specific fields if present
         for field in [

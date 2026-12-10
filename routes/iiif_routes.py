@@ -13,7 +13,7 @@ from services.iiif_publication import ENVIRONMENTS, RECORD_ID, fetch_published_m
 from services.iiif_service import IiifService
 from services.lod_reliability import digest
 from services.msf_service import MSFService
-from .lod_mapping_helpers import build_pipeline_aligned_lod_metadata, record_for_metadata_row
+from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, record_for_metadata_row
 
 logger = logging.getLogger(__name__)
 iiif_bp = Blueprint("iiif", __name__)
@@ -153,10 +153,6 @@ def test_mapping():
 
         row = df.iloc[row_index]
         zenodo_record, main_file_key = record_for_metadata_row(row, msf_profile, zenodo_record)
-        from services.submission_pipeline_service import _extract_standard_mapping, _infer_lod_modality
-        modality = _infer_lod_modality(main_file_key, zenodo_record.get("metadata") or {})
-        mapping_config = _extract_standard_mapping(mapping_config, "iiif", modality)
-
         # 2. Apply Mapping (pipeline-aligned merge semantics)
         metadata, provenance = build_pipeline_aligned_lod_metadata(
             msf_service=msf_service,
@@ -167,6 +163,8 @@ def test_mapping():
             session_id=session_row.id if session_row else None,
             with_provenance=True,
             zenodo_mapping=data.get("zenodo_mapping"),
+            standard="iiif",
+            expected_modality=data.get("modality"),
         )
 
         # 3. Render Template
@@ -182,7 +180,7 @@ def test_mapping():
         if not json_output:
             return APIResponse.error("Failed to render IIIF JSON manifest", 500)
 
-        validation = iiif_service.validate_iiif_manifest(json_output)
+        validation = add_sample_rights_messages(iiif_service.validate_iiif_manifest(json_output), metadata, provenance)
 
         return APIResponse.success(
             data={

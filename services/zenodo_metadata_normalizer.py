@@ -243,3 +243,18 @@ def normalize_zenodo_metadata(
             normalized["image_type"] = "figure"
 
     return normalized
+
+
+def explicit_zenodo_access_error(metadata: Dict[str, Any]) -> str | None:
+    """Reject invalid declarations before generic defaults can widen access."""
+    access = metadata.get('access_right')
+    if not access:
+        return None
+    access = str(access).strip().lower()
+    if access not in ZENODO_ACCESS_RIGHTS:
+        return 'Choose a supported Zenodo access right.'
+    if access == 'embargoed':
+        date_value = normalize_publication_date(metadata.get('embargo_date'))
+        if not _is_valid_yyyy_mm_dd(date_value) or date.fromisoformat(date_value) <= datetime.utcnow().date():
+            return 'Embargoed access requires a valid embargo date in the future.'
+    return None

@@ -34,7 +34,7 @@ from database.models import User, UserRole
 from exceptions import AppException, SecurityError, ValidationError
 from routes.access_helpers import get_current_user_from_jwt, get_session_with_permission
 from services.session_access_service import MOUNTED_INPUT_ORIGIN, can_use_mounted_inputs
-from routes.lod_mapping_helpers import build_pipeline_aligned_lod_metadata, infer_row_fallback_title, merge_non_empty_metadata
+from routes.lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, merge_non_empty_metadata
 from security import resolve_child_path, sanitize_upload_filename
 from services.account_upload_quota import UploadQuotaError, admit_upload, attach_upload_to_session, upload_size
 from services.cloud_upload_service import CloudUploadService, STORAGE_MODE_LOCAL
@@ -45,7 +45,6 @@ from services.hdpc_local_service import _file_sha256, _guess_mime_type
 from services.msf_service import MSFService
 from services.registry_lock import registry_lock
 from services.user_service import UserService
-from services.zenodo_metadata_normalizer import normalize_zenodo_metadata
 from workflow_status import normalize_session_state
 
 logger = logging.getLogger(__name__)
@@ -1009,8 +1008,8 @@ def _analyze_workflow_session_msf(
             "target": "publication_date",
             "columns": [column for column, target in suggested_mapping.items() if target == "publication_date"],
             "severity": "warning",
-            "title": "Some rows have no date",
-            "description": "Publication/date values are missing for some rows.",
+            "title": "Some rows have no publication date",
+            "description": "Publication dates are missing for some rows.",
             "affected_lods": ["edm", "mets"],
             "why": "Date information is reused in generated descriptive sections and business-rule checks.",
             "leads_to": "Minimum-viable output falls back to today's date, which is valid but not semantically accurate.",
@@ -1054,13 +1053,15 @@ def _analyze_workflow_session_msf(
             sample_filename,
             filename_column,
         ) or {}
-    fallback_title = infer_row_fallback_title(sample_row, profile)
-    sample_metadata = normalize_zenodo_metadata(
+    draft_metadata = _get_session_draft_metadata(session_row.id)
+    from services.submission_pipeline_service import INTERNAL_ZENODO_KEYS, _split_batch_shared_zenodo_metadata
+
+    shared, _ = _split_batch_shared_zenodo_metadata(draft_metadata)
+    sample_metadata = merge_non_empty_metadata(
+        {key: value for key, value in shared.items() if key not in INTERNAL_ZENODO_KEYS},
         sample_metadata_raw,
-        apply_defaults=True,
-        fallback_title=fallback_title,
     )
-    sample_metadata["edm_provider"] = str(sample_metadata.get("provider") or "WebHDP")
+    sample_metadata["edm_provider"] = str(sample_metadata.get("edm_provider") or sample_metadata.get("provider") or "WebHDP")
     preview_doi = str(sample_metadata.get("doi") or f"10.5072/webhdp.preview.{session_row.id}.{sample_row_index + 1}")
     sample_zenodo_record = {
         "id": 0,
@@ -1074,7 +1075,6 @@ def _analyze_workflow_session_msf(
         "files": [{"key": sample_filename, "filename": sample_filename, "size": 0}],
     }
 
-    draft_metadata = _get_session_draft_metadata(session_row.id)
     lod_samples: Dict[str, Any] = {}
     standard_services = {
         "edm": edm_service,
@@ -1082,29 +1082,19 @@ def _analyze_workflow_session_msf(
         "mets": mets_service,
     }
     ensure_default_lod_templates()
-    from services.submission_pipeline_service import _extract_standard_mapping, _infer_lod_modality
-    modality = _infer_lod_modality(sample_filename, sample_metadata)
-
     for standard, service in standard_services.items():
-        mapping_config = _extract_standard_mapping(draft_metadata.get("lod_mapping"), standard, modality)
         metadata_for_standard = sample_metadata
-        if mapping_config:
-            metadata_for_standard = build_pipeline_aligned_lod_metadata(
+        try:
+            metadata_for_standard, provenance = build_pipeline_aligned_lod_metadata(
                 msf_service=msf_service,
                 row=sample_row,
                 zenodo_record=sample_zenodo_record,
-                mapping_config=mapping_config,
+                mapping_config=draft_metadata.get("lod_mapping") or {},
                 msf_profile=profile,
+                zenodo_mapping=draft_metadata.get("lod_mapping"),
+                standard=standard,
+                with_provenance=True,
             )
-            metadata_for_standard = merge_non_empty_metadata(
-                metadata_for_standard,
-                normalize_zenodo_metadata(metadata_for_standard, apply_defaults=True, fallback_title=fallback_title),
-            )
-            metadata_for_standard["edm_provider"] = str(
-                draft_metadata.get("edm_provider") or metadata_for_standard.get("provider") or "WebHDP"
-            )
-
-        try:
             if standard == "edm":
                 generation = service.generate_edm_xml_with_report(
                     metadata=metadata_for_standard,
@@ -1149,17 +1139,17 @@ def _analyze_workflow_session_msf(
                 validation = service.validate_mets_xml(generation["content"])
                 content_key = "xml"
 
+            add_sample_rights_messages(validation, metadata_for_standard, provenance)
             lod_samples[standard] = {
-                "valid": bool(validation.get("valid", True)),
+                "valid": validation.get("valid") is True,
                 "errors": validation.get("errors", []),
                 "warnings": validation.get("warnings", []),
                 "minimum_viable_applied": bool(generation.get("minimum_viable_applied")),
                 "adjustments": generation.get("adjustments", []),
                 "metadata": metadata_for_standard,
+                "validation": validation,
                 content_key: generation["content"],
             }
-            if standard == "iiif":
-                lod_samples[standard]["validation"] = validation
 
             if generation.get("minimum_viable_applied"):
                 issues.append(
@@ -1174,7 +1164,7 @@ def _analyze_workflow_session_msf(
                         suggested_fix=f"Enrich the MSF fields for {standard.upper()} quality, or explicitly continue with minimum-viable output.",
                     )
                 )
-            if not validation.get("valid", True):
+            if validation.get("valid") is not True:
                 issues.append(
                     _build_issue(
                         issue_id=f"{standard}_validation_errors",
@@ -2064,7 +2054,7 @@ def local_validator_context():
         is_admin = _is_admin_request_user()
         enabled = bool(is_admin and storage_mode == STORAGE_MODE_LOCAL)
 
-        input_root = project_service._translate_path(_resolve_local_input_root(), to_container=True)
+        input_root = project_service._translate_path(_resolve_local_input_root(), to_container=True) if enabled else ""
         msf_files = _list_local_msf_files(input_root) if enabled else []
         reasons: List[str] = []
         if not is_admin:

@@ -27,6 +27,7 @@ const fields = computed(() => [
   { key: 'description', label: 'Description', value: metadataText(props.metadata.description) },
   { key: 'creators', label: 'Creators', value: metadataText(props.metadata.creators || props.metadata.creator) },
   { key: 'license', label: 'Rights', value: metadataText(props.metadata.license || props.metadata.rights || props.metadata.edm_rights) },
+  ...(props.metadata.access_right ? [{ key: 'access_right', label: 'Access', value: metadataText(props.metadata.access_right) }] : []),
   { key: 'source', label: 'Source file', value: props.sourceName },
 ])
 function provenanceLabel(value) {

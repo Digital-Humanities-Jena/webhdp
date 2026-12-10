@@ -406,7 +406,7 @@ class MetsService:
             "valid": True,
             "errors": [],
             "warnings": [],
-            "details": {},
+            "details": {"scope": "Local METS and embedded MODS schema checks, plus file references within the package XML. Referenced files are not checked."},
         }
         try:
             from lxml import etree

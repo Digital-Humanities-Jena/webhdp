@@ -1,6 +1,6 @@
 import pandas as pd
 
-from routes.lod_mapping_helpers import build_pipeline_aligned_lod_metadata, spreadsheet_samples
+from routes.lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, spreadsheet_samples
 from services.msf_service import MSFService
 
 
@@ -124,6 +124,33 @@ def test_provenance_distinguishes_actual_mapping_from_missing_value_defaults():
     assert provenance['description']['source'] == 'entered'
     assert provenance['creators']['source'] == 'default'
     assert provenance['license']['source'] == 'entered'
+
+
+def test_preview_marks_an_inherited_default_right_as_a_default():
+    metadata, provenance = build_pipeline_aligned_lod_metadata(
+        msf_service=MSFService(), row=pd.Series({'filename': 'picture.jpg'}),
+        zenodo_record={}, mapping_config={'rights': {'source': 'zenodo', 'field': 'metadata.license'}},
+        msf_profile={'filename_column': 'filename'}, with_provenance=True,
+    )
+    assert provenance['license']['source'] == 'default'
+    validation = add_sample_rights_messages({'valid': True}, metadata, provenance)
+    assert validation['valid']
+    assert any('license is a default' in warning for warning in validation['warnings'])
+
+
+def test_preview_fails_invalid_embargo_without_substituting_open_access():
+    metadata, provenance = build_pipeline_aligned_lod_metadata(
+        msf_service=MSFService(), row=pd.Series({'filename': 'picture.jpg'}),
+        zenodo_record={'metadata': {'access_right': 'embargoed', 'embargo_date': '1900-01-01'}},
+        mapping_config={}, msf_profile={'filename_column': 'filename'},
+        with_provenance=True, standard='zenodo', expected_modality='image',
+    )
+    assert metadata['access_right'] == 'embargoed'
+    assert 'license' not in metadata
+    validation = add_sample_rights_messages({'valid': True}, metadata, provenance)
+    assert validation['valid'] is False
+    assert validation['status'] == 'invalid'
+    assert 'future' in validation['errors'][0]
 
 
 def test_spreadsheet_quality_covers_every_row_and_creator_column_aliases():

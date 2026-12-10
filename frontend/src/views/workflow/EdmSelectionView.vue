@@ -98,10 +98,10 @@
 
 
             <!-- Batch Mode LOD-Mapper -->
-            <div v-if="workflowStore.isBatchMode && selectedTemplate" class="mb-8 space-y-6">
+            <div v-if="workflowStore.isBatchMode" class="mb-8 space-y-6">
                 <LodMapper
                   :msf-path="workflowStore.msfPath"
-                  :template-id="selectedTemplate.id"
+                  :template-id="selectedTemplate?.id ?? null"
                   :initial-mapping="workflowStore.submissionMetadata?.lod_mapping"
                   :provider="edmProvider"
                   @update:mapping="handleMappingUpdate"
@@ -166,6 +166,8 @@
                     </div>
                 </div>
 
+                <p class="mb-4 text-sm text-gray-600">The XML uses an example deposit URL. Review the final record and media links before handing it to an aggregator.</p>
+
                 <!-- Validation Status Info -->
                 <div v-if="systemConfig" class="mb-6 p-4 bg-gray-50 rounded-xl border border-gray-100">
                     <h4 class="text-[10px] uppercase font-bold text-gray-400 tracking-widest mb-3">Validation Engines</h4>
@@ -212,8 +214,8 @@
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                             </svg>
                             <div>
-                                <p class="font-bold text-sm">{{ validationResult.valid ? 'Available checks passed' : 'Issues Found' }}</p>
-                                <p class="text-xs opacity-80">{{ validationResult.valid ? 'The generated XML passed the checks listed below. Skipped checks have not been performed.' : 'Your submission has some issues that should be addressed.' }}</p>
+                                <p class="font-bold text-sm">{{ validationResult.valid ? 'Available checks passed' : validationUnavailable ? 'Validation unavailable' : 'Issues found in the sample' }}</p>
+                                <p class="text-xs opacity-80">{{ validationResult.valid ? 'The sample XML passed the checks listed below. Review any skipped checks.' : validationUnavailable ? 'Run the preview again when validation is available.' : 'Correct the listed issues and test the sample again.' }}</p>
                             </div>
                         </div>
 
@@ -352,7 +354,8 @@ const validationChecks = computed(() => Object.fromEntries(
 ))
 const showWarnings = ref(false)
 const useLiveData = ref(true)
-const localValidatorEnabled = computed(() => Boolean(systemConfig.value?.enable_local_edm_validation ?? systemConfig.value?.enable_metis_validation))
+const localValidatorEnabled = computed(() => Boolean(systemConfig.value?.local_edm_validator_required || (systemConfig.value?.enable_local_edm_validation ?? systemConfig.value?.enable_metis_validation)))
+const validationUnavailable = computed(() => ['unverified', 'unavailable'].includes(validationResult.value?.status))
 const localValidatorResult = computed(() => validationResult.value?.details?.remote || null)
 const localValidatorSteps = computed(() => {
     const result = localValidatorResult.value
@@ -556,10 +559,7 @@ async function refreshPreview() {
         // Build metadata based on toggle
         let metadata = {}
 
-        if (useLiveData.value && workflowStore.isBatchMode && workflowStore.fileMetadataMap && selectedFile.value) {
-            // In batch mode, metadata is per-file. Use the metadata for the currently selected file.
-            metadata = { ...workflowStore.fileMetadataMap[selectedFile.value.mainFileKey] }
-        } else if (useLiveData.value && workflowStore.submissionMetadata) {
+        if (useLiveData.value && workflowStore.submissionMetadata) {
             metadata = { ...workflowStore.submissionMetadata }
         } else {
             // Mock/placeholder data

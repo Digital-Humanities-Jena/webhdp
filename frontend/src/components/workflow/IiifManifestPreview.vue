@@ -6,14 +6,14 @@
         <p class="text-sm font-medium text-slate-800">Scene · {{ scene.label }}</p>
         <div v-for="(model, modelIndex) in scene.models" :key="modelIndex" class="space-y-2 rounded border border-slate-200 p-2">
           <p v-if="model.label !== scene.label" class="text-sm font-medium text-slate-800">{{ model.label }}</p>
-          <div class="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+          <div v-if="!illustrative" class="flex flex-wrap gap-x-3 gap-y-1 text-sm">
             <button v-if="inlineUrl(model)" type="button" class="text-indigo-700 underline"
               :aria-expanded="isExpanded(sceneIndex, modelIndex)" @click="toggleModel(sceneIndex, modelIndex)">
               {{ isExpanded(sceneIndex, modelIndex) ? 'Hide model asset' : 'Preview model asset' }}
             </button>
             <a :href="openUrl(model)" target="_blank" rel="noopener noreferrer" class="text-indigo-700 underline">Open model file</a>
           </div>
-          <p v-if="!inlineUrl(model)" class="text-xs text-slate-600">Open this file directly or use a compatible IIIF viewer.</p>
+          <p v-if="!illustrative && !inlineUrl(model)" class="text-xs text-slate-600">Open this file directly or use a compatible IIIF viewer.</p>
           <div v-if="isExpanded(sceneIndex, modelIndex)" class="space-y-2">
             <p class="text-xs text-slate-600">This preview shows the GLB/glTF asset. Scene placement, cameras and annotations are described in the manifest.</p>
             <PlaygroundModelViewer :src="inlineUrl(model)" :alt="model.label" />
@@ -42,6 +42,7 @@ import { IIIF_ADMIN_SAMPLE_ID, IIIF_VIEWER_MATRIX_URL, iiifInlineModelUrl, inspe
 const props = defineProps({
   content: { type: [String, Object], default: '' },
   adminSampleUrl: { type: String, default: '' },
+  illustrative: { type: Boolean, default: false },
 })
 const manifest = computed(() => inspectIiifManifest(props.content))
 const expandedModel = ref('')

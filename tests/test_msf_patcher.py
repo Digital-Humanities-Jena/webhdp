@@ -375,9 +375,11 @@ def test_local_validator_routes_require_admin_and_local_mode_and_export(tmp_path
     with app.app_context():
         db.create_all()
         admin = User(email="admin@example.com", role=UserRole.ADMIN, is_verified=True, password_hash="fixture")
-        db.session.add(admin)
+        member = User(email="member@example.com", role=UserRole.USER, is_verified=True, password_hash="fixture")
+        db.session.add_all([admin, member])
         db.session.commit()
         token = create_access_token(identity=str(admin.id))
+        member_token = create_access_token(identity=str(member.id))
 
     msf_path = tmp_path / "input.csv"
     _write_csv(
@@ -388,6 +390,15 @@ def test_local_validator_routes_require_admin_and_local_mode_and_export(tmp_path
     (tmp_path / "asset.glb").write_bytes(b"glb")
 
     client = app.test_client()
+    context_response = client.get(
+        "/api/v1/msf/tools/local/context", headers={"Authorization": f"Bearer {member_token}"},
+    )
+    assert context_response.status_code == 200
+    member_context = context_response.get_json()["data"]
+    assert member_context["enabled"] is False
+    assert member_context["input_root"] == ""
+    assert member_context["msf_files"] == []
+
     validate_response = client.post(
         "/api/v1/msf/tools/local/validate",
         headers={"Authorization": f"Bearer {token}"},

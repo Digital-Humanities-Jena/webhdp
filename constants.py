@@ -707,8 +707,14 @@ DEFAULT_MSF_COLUMN_MAPPING = {
     "creator": "_creators_raw",  # Special handling: parsed into creators list
     "dc:creator": "_creators_raw",
     "creator affiliation": "_affiliations_raw",  # Special handling: paired with creators
-    "dcterms:created": "publication_date",
-    "dc:date": "publication_date",
+    "dcterms:created": "cho_created",
+    "dc:date": "cho_created",
+    "publication date": "publication_date",
+    "access right": "access_right",
+    "access conditions": "access_conditions",
+    "embargo date": "embargo_date",
+    "license": "license",
+    "licence": "license",
     "dc:type": "upload_type",
     "keywords": "keywords",
     "dc:subject": "keywords",

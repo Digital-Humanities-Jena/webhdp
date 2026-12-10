@@ -114,6 +114,25 @@ def test_submission_readiness_reports_missing_credential_for_selected_environmen
     assert check(workspace, 'metadata_only')['ready']
 
 
+def test_invalid_embargo_blocks_readiness_and_execution_source_before_normalizing(workspace, monkeypatch):
+    from exceptions import FileProcessingError
+    from services.submission_pipeline_service import prepare_submission_sources
+
+    monkeypatch.setenv('ZENODO_SANDBOX_API_KEY', 'authorized-test-token')
+    _, _, session, _, source, metadata, _, _ = workspace
+    metadata.field_value = json.dumps({**json.loads(metadata.field_value), 'access_right': 'embargoed', 'embargo_date': '1900-01-01'})
+    db.session.commit()
+
+    with patch('requests.sessions.Session.request', side_effect=AssertionError('No network')):
+        report = check(workspace, 'metadata_only')
+        assert not report['ready']
+        assert any('Embargoed access requires a valid embargo date in the future' in issue['message'] for issue in report['blockers'])
+        sources = prepare_submission_sources(session, [str(source)], [], [])
+        with pytest.raises(FileProcessingError, match='Embargoed access'):
+            sources['resolve'](str(source))
+    assert PipelineRun.query.count() == 0
+
+
 @pytest.mark.parametrize('identifier', ['guarded_lod', 'guarded_mesh'])
 def test_component_readiness_does_not_require_repository_on_import_path(workspace, monkeypatch, identifier):
     import sys

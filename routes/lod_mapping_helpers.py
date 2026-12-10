@@ -2,7 +2,7 @@ import os
 import json
 from typing import Any, Dict
 
-from services.zenodo_metadata_normalizer import normalize_zenodo_metadata
+from services.zenodo_metadata_normalizer import explicit_zenodo_access_error, normalize_zenodo_metadata
 
 
 def has_non_empty_value(value: Any) -> bool:
@@ -52,12 +52,12 @@ def build_pipeline_aligned_lod_metadata(
     zenodo_mapping: Dict[str, Any] | None = None,
     session_id: int | None = None,
     with_provenance: bool = False,
+    standard: str | None = None,
+    expected_modality: str | None = None,
 ) -> Dict[str, Any] | tuple[Dict[str, Any], Dict[str, Any]]:
     """
-    Build LOD metadata in the same spirit as pipeline execution:
-    1) start from normalized Zenodo metadata defaults,
-    2) apply mapper values without mapper defaults,
-    3) merge only non-empty mapped values over base metadata.
+    Apply repository mappings and normalize them before mapping the selected LOD format.
+    Only non-empty mapped values replace metadata already supplied for the source.
     """
     zenodo_metadata = {}
     if isinstance(zenodo_record, dict):
@@ -81,10 +81,22 @@ def build_pipeline_aligned_lod_metadata(
                       for key, value in zenodo_metadata.items() if has_non_empty_value(value)}
         zenodo_record = {**zenodo_record, 'metadata': zenodo_metadata}
 
-    if zenodo_mapping:
-        zenodo_metadata = merge_non_empty_metadata(zenodo_metadata, msf_service.apply_lod_mapping(
-            row, zenodo_record, zenodo_mapping, include_defaults=False))
-        zenodo_record = {**zenodo_record, "metadata": zenodo_metadata}
+    if standard:
+        from services.submission_pipeline_service import _extract_standard_mapping, _infer_lod_modality
+
+        modality = _infer_lod_modality(source_name, zenodo_metadata)
+        if expected_modality is not None and expected_modality != modality:
+            raise ValueError(f'The selected source uses the {modality.upper()} mapping. Choose its modality and try again.')
+        mapping_config = _extract_standard_mapping(mapping_config, standard, modality)
+        zenodo_mapping = _extract_standard_mapping(zenodo_mapping, 'zenodo', modality)
+        if standard == 'zenodo':
+            zenodo_mapping = mapping_config
+            mapping_config = {}
+
+    zenodo_metadata = _apply_sample_mapping(
+        msf_service, row, {'metadata': zenodo_metadata}, zenodo_mapping,
+        provenance if with_provenance else None,
+    )
 
     fallback_title = infer_row_fallback_title(row, msf_profile)
     fallback_options = {}
@@ -102,28 +114,55 @@ def build_pipeline_aligned_lod_metadata(
     # Keep LOD-only settings (such as the provider) which the Zenodo normalizer
     # intentionally excludes from API metadata, just as submission does.
     normalized_base = merge_non_empty_metadata(zenodo_metadata, normalized_base)
-    zenodo_record = {**zenodo_record, 'metadata': normalized_base}
-    mapped_values = msf_service.apply_lod_mapping(
-        row,
-        zenodo_record,
-        mapping_config,
-        include_defaults=False,
-    )
-    metadata = merge_non_empty_metadata(normalized_base, mapped_values)
-    if not with_provenance:
-        return metadata
     for key in normalized_base:
         if key not in provenance:
             provenance[key] = {'source': 'inferred' if key == 'title' else 'default'}
-    for config in (zenodo_mapping or {}, mapping_config or {}):
-        for tag, item in config.items():
-            values = msf_service.apply_lod_mapping(row, zenodo_record, {tag: item}, include_defaults=False)
+    access_error = explicit_zenodo_access_error(zenodo_metadata)
+    if access_error:
+        normalized_base['access_right'] = zenodo_metadata['access_right']
+        provenance['access_right']['error'] = access_error
+        if provenance.get('license', {}).get('source') == 'default':
+            normalized_base.pop('license', None)
+            provenance.pop('license', None)
+    metadata = _apply_sample_mapping(
+        msf_service, row, {**zenodo_record, 'metadata': normalized_base}, mapping_config,
+        provenance if with_provenance else None,
+    )
+    return (metadata, provenance) if with_provenance else metadata
+
+
+def _apply_sample_mapping(msf_service, row, record, mapping, provenance):
+    base = record['metadata']
+    if not mapping:
+        return base
+    result = msf_service.apply_lod_mapping(row, record, mapping, include_defaults=False)
+    if provenance is not None:
+        incoming = dict(provenance)
+        for tag, item in mapping.items():
+            values = msf_service.apply_lod_mapping(row, record, {tag: item}, include_defaults=False)
             for key, value in values.items():
                 if has_non_empty_value(value):
-                    origin = provenance.get(item.get('field'), {}) if item.get('source') == 'zenodo' else {}
-                    source = origin.get('source') if origin.get('source') in ('default', 'inferred') else 'mapped' if item.get('source') in ('msf', 'zenodo') else 'entered'
-                    provenance[key] = {'source': source, 'field': item.get('field') or 'Static value'}
-    return metadata, provenance
+                    field = item.get('field') or ''
+                    origin = incoming.get(field.removeprefix('metadata.'), {}) if item.get('source') == 'zenodo' else {}
+                    source = origin.get('source')
+                    if source not in ('default', 'inferred'):
+                        source = 'mapped' if item.get('source') in ('msf', 'zenodo') else 'entered'
+                    provenance[key] = {'source': source, 'field': field or 'Static value'}
+    return merge_non_empty_metadata(base, result)
+
+
+def add_sample_rights_messages(validation, metadata, provenance):
+    """Keep local checks separate from the evidence behind the access and license values."""
+    access_origin = provenance.get('access_right', {})
+    if access_origin.get('error'):
+        validation['valid'] = False
+        validation['status'] = 'invalid'
+        validation.setdefault('errors', []).append(access_origin['error'])
+    if access_origin.get('source') == 'default':
+        validation.setdefault('warnings', []).append('The access value is a default. Confirm the intended access before depositing.')
+    if metadata.get('license') and provenance.get('license', {}).get('source') == 'default':
+        validation.setdefault('warnings', []).append('The license is a default. Verify which license applies to this source before depositing or sharing the metadata.')
+    return validation
 
 
 def record_for_metadata_row(row, profile, record):
@@ -144,8 +183,12 @@ def record_for_metadata_row(row, profile, record):
 
 def spreadsheet_samples(df, profile, service):
     """Name every source row and summarize input gaps; this does not validate exports."""
+    from services.edm_service import EdmService
+    from services.submission_pipeline_service import _infer_lod_modality
+
     filename_column = profile.get('filename_column') or 'filename'
     mapping = service.suggest_column_mapping(list(df.columns))
+    content_types = EdmService().get_file_content_types()
     aliases = {'_creators_raw': 'creators', '_filename': 'filename'}
     columns = {aliases.get(target, target): column for column, target in mapping.items()}
     samples, missing = [], {'filename': 0, 'title': 0, 'description': 0, 'creators': 0}
@@ -157,6 +200,7 @@ def spreadsheet_samples(df, profile, service):
         name = text(row.get(filename_column))
         title = text(row.get(columns.get('title', 'title')))
         samples.append({'row_index': index, 'filename': name, 'title': title,
+                        'modality': _infer_lod_modality(name, {}, content_types=content_types) if name else None,
                         'label': f"{name or 'Missing filename'} · row {index + 1}"})
         if name:
             names[name.casefold()] = names.get(name.casefold(), 0) + 1

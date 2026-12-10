@@ -160,6 +160,23 @@ def test_get_metadata_for_file_passes_through_3d_analysis_fields():
     assert metadata["vertex_count"] == "12345"
 
 
+def test_batch_import_preserves_rights_and_keeps_object_and_publication_dates_distinct():
+    service = MSFService()
+    frame = pd.DataFrame([
+        {"Filename": "portrait.jpg", "License": "cc-by-nc-4.0", "Access Right": "embargoed",
+         "Embargo Date": "2099-12-31", "Creation Date": "1910-01-02", "Publication Date": "2026-03-04"},
+        {"Filename": "unlicensed.jpg"},
+    ])
+    declared = service.get_metadata_for_file(frame, "portrait.jpg", "Filename")
+    assert declared["license"] == "cc-by-nc-4.0"
+    assert declared["access_right"] == "embargoed"
+    assert declared["embargo_date"] == "2099-12-31"
+    assert declared["cho_created"] == "1910-01-02"
+    assert declared["publication_date"] == "2026-03-04"
+    absent = service.get_metadata_for_file(frame, "unlicensed.jpg", "Filename")
+    assert {"access_right", "license", "publication_date"}.isdisjoint(absent)
+
+
 def test_get_metadata_for_file_uses_affiliation_when_creator_is_missing():
     service = MSFService()
     df = pd.DataFrame(

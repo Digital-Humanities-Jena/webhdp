@@ -9,7 +9,7 @@ from database.models import Session as DBSession, UserMetadata
 from routes.access_helpers import get_session_with_permission
 from services.edm_service import EdmService
 from services.msf_service import MSFService
-from .lod_mapping_helpers import build_pipeline_aligned_lod_metadata, record_for_metadata_row, spreadsheet_samples
+from .lod_mapping_helpers import add_sample_rights_messages, build_pipeline_aligned_lod_metadata, record_for_metadata_row, spreadsheet_samples
 import yaml
 from schemas.mapping_schemas import MappingConfig, MappingExportRequest
 from flask import send_file
@@ -174,6 +174,8 @@ def test_mapping():
             session_id=session_row.id if session_row else None,
             with_provenance=True,
             zenodo_mapping=data.get("zenodo_mapping"),
+            standard="edm",
+            expected_modality=data.get("modality"),
         )
 
         # 3. Render Template & Validate
@@ -200,6 +202,7 @@ def test_mapping():
                 current_app.config.get("ENABLE_METIS_VALIDATION", True),
             ),
         )
+        add_sample_rights_messages(validation, metadata, provenance)
 
         return APIResponse.success(
             data={
@@ -380,9 +383,15 @@ def test_linked_mapping():
             return APIResponse.validation_error('Choose an existing sample row')
         row = df.iloc[index]
         record = data.get('zenodo_record') or {}
-        metadata, provenance = build_pipeline_aligned_lod_metadata(msf_service=msf_service, row=row, zenodo_record=record, mapping_config=data.get('mapping_config') or {}, msf_profile=profile, zenodo_mapping=data.get('zenodo_mapping'), session_id=session_row.id, with_provenance=True)
         record, name = record_for_metadata_row(row, profile, record)
+        metadata, provenance = build_pipeline_aligned_lod_metadata(
+            msf_service=msf_service, row=row, zenodo_record=record,
+            mapping_config=data.get('mapping_config') or {}, msf_profile=profile,
+            zenodo_mapping=data.get('zenodo_mapping'), session_id=session_row.id,
+            with_provenance=True, standard=standard, expected_modality=data.get('modality'),
+        )
         content = generate_linked_data(metadata, record, main_file_key=name)[standard][1]
-        return APIResponse.success(data={'json' if standard == 'jsonld' else 'xml': content, 'metadata': metadata, 'provenance': provenance, 'source_filename': name, 'row_index_used': index, 'validation': validate_linked_data(content, standard)})
+        validation = add_sample_rights_messages(validate_linked_data(content, standard), metadata, provenance)
+        return APIResponse.success(data={'json' if standard == 'jsonld' else 'xml': content, 'metadata': metadata, 'provenance': provenance, 'source_filename': name, 'row_index_used': index, 'validation': validation})
     except (ValueError, OSError) as exc:
         return APIResponse.validation_error(str(exc))

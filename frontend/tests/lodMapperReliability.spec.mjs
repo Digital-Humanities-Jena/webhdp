@@ -41,6 +41,37 @@ describe('LOD preview reliability', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('Validation is unavailable')
     wrapper.unmount()
   })
+  it('selects the worksheet modality and does not send an implicit access or license rule', async () => {
+    wrapper.unmount()
+    api.post.mockResolvedValue({ success: true, data: {
+      columns: ['filename', 'title', 'License'], suggested_row_index: 0,
+      sample_records: [
+        { row_index: 0, filename: 'record.glb', label: 'record.glb', modality: '3d' },
+        { row_index: 1, filename: 'folder/portrait.jpg', label: 'folder/portrait.jpg', modality: 'image' },
+      ],
+    } })
+    wrapper = mount(LodMapper, { props: { msfPath: '/session/msf.csv', templateId: 7 } })
+    await flushPromises()
+    await wrapper.get('#lod-sample-row').setValue('1')
+    expect(button('Image').attributes('aria-pressed')).toBe('true')
+
+    api.post.mockResolvedValue({ success: true, data: {
+      row_index_used: 1, source_filename: 'portrait.jpg',
+      metadata: { license: 'cc-by-nc-4.0', access_right: 'restricted' },
+      validation: { valid: true },
+    } })
+    await button('Test Mapping').trigger('click')
+    await flushPromises()
+    const [url, payload] = api.post.mock.calls.at(-1)
+    expect(url).toBe('/metadata/test-mapping')
+    expect(payload).toMatchObject({ modality: 'image', row_index: 1 })
+    expect(payload.mapping_config).not.toHaveProperty('zenodo:license')
+    expect(payload.mapping_config).not.toHaveProperty('zenodo:access_right')
+    expect(payload.mapping_config).not.toHaveProperty('zenodo:publication_date')
+    expect(wrapper.text()).toContain('Zenodo has not received or validated it')
+    expect(wrapper.text()).toContain('folder/portrait.jpg')
+    wrapper.unmount()
+  })
   it('imports legacy IIIF identifiers and exports container-specific fields', async () => {
     wrapper.unmount()
     const legacyId = { source: 'static', value: 'https://example.org/objects/1/legacy' }

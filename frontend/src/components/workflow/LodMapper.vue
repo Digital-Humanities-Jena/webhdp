@@ -51,15 +51,15 @@
 
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <label for="lod-sample-row" class="text-sm text-cyan-100">Preview record</label>
-          <select id="lod-sample-row" v-model.number="selectedRowIndex" class="max-w-full min-h-[44px] rounded border border-white/30 bg-white px-2 py-2 text-sm text-slate-800">
-            <option v-for="sample in sampleRecords" :key="sample.row_index" :value="sample.row_index">{{ sample.label }}</option>
+          <select id="lod-sample-row" v-model.number="selectedRowIndex" :disabled="loadingColumns || Boolean(columnsError)" @change="selectSampleModality" class="max-w-full min-h-[44px] rounded border border-white/30 bg-white px-2 py-2 text-sm text-slate-800">
+            <option v-for="sample in sampleRecords" :key="sample.row_index" :value="sample.row_index">{{ sample.label }}{{ sample.modality ? ' · ' + modalityLabel(sample.modality) : '' }}</option>
             <option v-if="!sampleRecords.length" :value="suggestedRowIndex">Suggested record {{ suggestedRowIndex + 1 }}</option>
           </select>
         </div>
 
         <button
           @click="testMapping"
-          :disabled="testing"
+          :disabled="testing || loadingColumns || Boolean(columnsError) || missingEdmTemplate"
           class="flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-full transition-all text-sm font-semibold backdrop-blur-md border border-white/10 disabled:opacity-50"
         >
           <svg v-if="testing" class="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
@@ -188,7 +188,7 @@
                     v-model="mapping[activeStandard][activeModality][tag.id].field"
                     class="w-full min-w-0 min-h-[44px] bg-white border border-gray-200 rounded-lg px-3 py-2 text-sm font-medium focus:ring-2 focus:ring-cyan-600 outline-none"
                   >
-                    <option v-for="opt in zenodoOptions" :key="opt.id" :value="opt.id">{{ opt.name }}</option>
+                    <option v-for="opt in availableZenodoOptions" :key="opt.id" :value="opt.id">{{ opt.name }}</option>
                   </select>
 
                   <!-- Static Input -->
@@ -227,14 +227,15 @@
       <p class="mt-2">Missing: {{ qualitySummary.missing.filename }} filenames, {{ qualitySummary.missing.title }} titles, {{ qualitySummary.missing.description }} descriptions, {{ qualitySummary.missing.creators }} creator entries. {{ qualitySummary.duplicate_source_count }} repeated source paths.</p>
       <p class="mt-1 text-xs">{{ qualitySummary.scope }}</p>
     </details>
-    <p v-if="testError" role="alert" class="p-4 text-sm text-red-700">{{ testError }} Use Test Mapping to retry.</p>
+    <p v-if="missingEdmTemplate" class="px-4 py-2 text-sm text-slate-700">Select an EDM template to test this format. Other formats are available.</p>
+    <p v-if="testError" role="alert" class="p-4 text-sm text-red-700">{{ testError }}</p>
     <p v-if="['cidoc_crm', 'jsonld'].includes(activeStandard)" class="px-4 py-2 text-sm text-slate-700">CIDOC-CRM and JSON-LD describe the same digital dataset. Both use the CIDOC-CRM mappings.</p>
     <!-- Test results -->
     <div v-if="testResult" class="bg-white border-t border-gray-200 flex flex-col max-h-[600px] overflow-auto">
       <div class="flex flex-wrap gap-3 items-center justify-between p-4 bg-gray-50 border-b">
         <div class="flex items-center gap-3">
           <span :class="['px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider', testResult.validation.valid ? 'bg-green-100 text-green-700' : validationUnavailable ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700']">
-            {{ testResult.validation.valid ? (activeStandard === 'edm' ? 'EDM sample checks passed' : activeStandard === 'iiif' ? 'IIIF checks passed' : `Valid ${activeStandardLabel}`) : validationUnavailable ? 'Unverified · validator unavailable' : 'Validation Failed' }}
+            {{ testResult.validation.valid ? `${activeStandard === 'edm' ? 'EDM' : activeStandardLabel} sample checks passed` : validationUnavailable ? 'Unverified · validator unavailable' : 'Validation Failed' }}
           </span>
           <h3 class="text-sm font-bold text-gray-900">Preview · {{ sampleLabel }} - {{ activeStandard.toUpperCase() }}</h3>
         </div>
@@ -246,7 +247,7 @@
       </div>
       <div class="flex flex-col lg:flex-row flex-1 overflow-auto">
         <div class="w-full lg:w-1/3 min-w-0 border-r p-4 overflow-y-auto bg-gray-50/50">
-          <MetadataReview :metadata="testResult.metadata" :provenance="testResult.provenance" :source-name="testResult.source_filename || sampleRecords.find(sample => sample.row_index === selectedRowIndex)?.filename || ''" />
+          <MetadataReview :metadata="testResult.metadata" :provenance="testResult.provenance" :source-name="testedSample?.filename || testResult.source_filename || ''" />
           <details v-if="testResult.adjustments?.length" class="mt-3 text-xs text-slate-700">
             <summary class="cursor-pointer">{{ testResult.adjustments.length }} generated additions or corrections</summary>
             <ul class="mt-2 space-y-2 break-words"><li v-for="(item, index) in testResult.adjustments" :key="index">{{ item.field }} · {{ item.action }}<span v-if="item.value != null">: {{ item.value }}</span></li></ul>
@@ -275,14 +276,15 @@
           </details>
         </div>
         <div class="min-w-0 flex-1 space-y-3 overflow-auto p-4">
-          <div v-if="activeStandard === 'edm'" class="space-y-2 rounded-md border border-indigo-100 bg-indigo-50 p-3 text-sm text-indigo-950">
-            <p>This sample represents one spreadsheet row and uses an example deposit URL. Check your final public record and media links before handing the EDM to an aggregator.</p>
-            <div class="flex flex-wrap gap-x-4 gap-y-2">
+          <div class="space-y-2 rounded-md border border-indigo-100 bg-indigo-50 p-3 text-sm text-indigo-950">
+            <p v-if="activeStandard === 'zenodo'">This sample represents one spreadsheet row. WebHDP checks the metadata locally. Zenodo has not received or validated it.</p>
+            <p v-else>This sample represents one spreadsheet row and uses an example deposit URL. Check the actual record, media URLs and rights when preparing it for delivery.</p>
+            <div v-if="activeStandard === 'edm'" class="flex flex-wrap gap-x-4 gap-y-2">
               <button type="button" class="font-semibold underline underline-offset-2" @click="downloadEdmSample">Download sample XML</button>
               <button type="button" class="font-semibold underline underline-offset-2" @click="downloadEdmValidation">Download validation report</button>
             </div>
           </div>
-          <IiifManifestPreview v-if="activeStandard === 'iiif'" :content="testResult.json" />
+          <IiifManifestPreview v-if="activeStandard === 'iiif'" :content="testResult.json" illustrative />
           <details>
             <summary class="cursor-pointer text-sm text-indigo-700">Generated document</summary>
             <pre class="p-4 bg-gray-900 text-green-300 overflow-x-auto rounded-md font-mono text-xs leading-relaxed">{{ testPreviewOutput }}</pre>
@@ -307,7 +309,7 @@ const workflowStore = useWorkflowStore()
 
 const props = defineProps({
   msfPath: { type: String, required: true },
-  templateId: { type: Number, required: true },
+  templateId: { type: Number, default: null },
   initialMapping: { type: Object, default: null },
   provider: { type: String, default: "WebHDP" }
 })
@@ -328,15 +330,18 @@ let columnsEpoch = 0
 const msfColumns = ref([])
 const selectedRowIndex = ref(0)
 const sampleRecords = ref([])
+const testedSample = computed(() => sampleRecords.value.find(sample => sample.row_index === (testResult.value?.row_index_used ?? selectedRowIndex.value)))
+const missingEdmTemplate = computed(() => activeStandard.value === 'edm' && !props.templateId)
 const qualitySummary = ref(null)
 const columnsError = ref('')
 function controlId(tag, role) { return `lod-${activeStandard.value}-${activeModality.value}-${tag.id.replace(/[^a-z0-9]/gi, '-')}-${role}` }
-const sampleLabel = computed(() => sampleRecords.value.find(sample => sample.row_index === (testResult.value?.row_index_used ?? selectedRowIndex.value))?.label || `Record ${(testResult.value?.row_index_used ?? selectedRowIndex.value) + 1}`)
+const sampleLabel = computed(() => testedSample.value?.label || `Record ${(testResult.value?.row_index_used ?? selectedRowIndex.value) + 1}`)
 const validationUnavailable = computed(() => {
   if (testResult.value?.validation?.status === 'invalid') return false
   if (testResult.value?.validation?.status === 'unverified') return true
-  const remote = testResult.value?.validation?.details?.remote
-  return remote && ['error', 'unavailable', 'disabled', 'unknown'].includes(String(remote.status).toLowerCase()) && remote.valid !== true
+  const validation = testResult.value?.validation
+  const remote = validation?.details?.remote
+  return [validation, remote].some(check => check && check.valid !== true && ['error', 'unavailable', 'unknown'].includes(String(check.status).toLowerCase()))
 })
 const edmValidatorSteps = computed(() => {
   const steps = testResult.value?.validation?.details?.remote?.validation_results
@@ -344,8 +349,8 @@ const edmValidatorSteps = computed(() => {
 })
 const suggestedRowIndex = ref(0)
 const communityOverride = ref({
-  enabled: true,
-  community: '3d-big-data-space'
+  enabled: false,
+  community: null
 })
 
 const lodStandards = [
@@ -387,7 +392,7 @@ const lodStandards = [
   },
   {
     id: 'mets',
-    name: 'METS',
+    name: 'METS/MODS',
     mapped: true,
      icon: {
       template: `
@@ -409,6 +414,15 @@ const modalities = [
   { id: 'video', name: 'Video' }
 ]
 
+function modalityLabel(id) {
+  return modalities.find(modality => modality.id === id)?.name || id
+}
+
+function selectSampleModality() {
+  const sample = sampleRecords.value.find(item => item.row_index === selectedRowIndex.value)
+  if (sample?.modality) activeModality.value = sample.modality
+}
+
 const zenodoOptions = [
   { id: 'metadata.upload_type', name: 'Zenodo Upload Type' },
   { id: 'metadata.title', name: 'Zenodo Title' },
@@ -417,10 +431,15 @@ const zenodoOptions = [
   { id: 'metadata.creators', name: 'Zenodo Creators' },
   { id: 'metadata.access_right', name: 'Zenodo Access Right' },
   { id: 'metadata.license', name: 'Zenodo License' },
+  { id: 'metadata.embargo_date', name: 'Zenodo Embargo Date' },
+  { id: 'metadata.access_conditions', name: 'Zenodo Access Conditions' },
   { id: 'metadata.keywords', name: 'Zenodo Keywords' },
   { id: 'links.html', name: 'Zenodo URL' },
   { id: 'id', name: 'Zenodo ID' }
 ]
+const availableZenodoOptions = computed(() => activeStandard.value === 'zenodo'
+  ? zenodoOptions.filter(option => option.id.startsWith('metadata.'))
+  : zenodoOptions)
 
 const zenodoTags = [
   { id: 'zenodo:title', name: 'Title', required: true, description: 'Zenodo record title.' },
@@ -429,6 +448,8 @@ const zenodoTags = [
   { id: 'zenodo:publication_date', name: 'Publication Date', required: true, description: 'Publication date in YYYY-MM-DD.' },
   { id: 'zenodo:creators', name: 'Creators', required: true, description: 'Creators (comma-separated for MSF/static).' },
   { id: 'zenodo:access_right', name: 'Access Right', required: true, description: 'Access right for the Zenodo record.', options: ['open', 'embargoed', 'restricted', 'closed'] },
+  { id: 'zenodo:embargo_date', name: 'Embargo Date', description: 'A future date in YYYY-MM-DD for embargoed access.' },
+  { id: 'zenodo:access_conditions', name: 'Access Conditions', description: 'Explain how to request access to a restricted record.' },
   { id: 'zenodo:license', name: 'License', required: false, description: 'License identifier (required for open/embargoed).' },
   { id: 'zenodo:communities', name: 'Communities', required: false, description: 'Zenodo communities (comma-separated identifiers).' },
   { id: 'zenodo:keywords', name: 'Keywords', required: false, description: 'Keywords (comma-separated).' },
@@ -516,7 +537,11 @@ function getTagsForStandardAndModality(standardId, modalityId) {
   if (standardId === 'zenodo') return tagsByModality.zenodo
   if (['cidoc_crm', 'jsonld'].includes(standardId)) return tagsByModality['3d'].filter(tag => ['dc:title', 'dc:description', 'dc:creator'].includes(tag.id))
   if (standardId === 'iiif') return tagsByModality.iiif.filter(tag => !tag.modalities || tag.modalities.includes(modalityId))
-  return tagsByModality[modalityId] || tagsByModality['3d']
+  const commonFields = ['dc:title', 'dc:description', 'dc:creator']
+  if (standardId === 'mets') {
+    return tagsByModality['3d'].filter(tag => [...commonFields, 'dcterms:created'].includes(tag.id))
+  }
+  return tagsByModality[modalityId] || tagsByModality['3d'].filter(tag => [...commonFields, 'dcterms:created', 'edm:country', 'edm:language'].includes(tag.id))
 }
 
 function getDefaultMappingForTag(tagId) {
@@ -529,12 +554,6 @@ function getDefaultMappingForTag(tagId) {
   if (tagId === 'dc:creator' || tagId === 'zenodo:creators') {
     return { source: 'msf', field: 'creator', value: '' }
   }
-  if (tagId === 'edm:country') {
-    return { source: 'options', field: '', value: 'Europe' }
-  }
-  if (tagId === 'edm:language') {
-    return { source: 'options', field: '', value: 'mul' }
-  }
   if (tagId === 'iiif:modelFormat') {
     return { source: 'skip', field: '', value: '' }
   }
@@ -546,18 +565,6 @@ function getDefaultMappingForTag(tagId) {
   }
   if (tagId === 'rights') {
     return { source: 'zenodo', field: 'metadata.license', value: '' }
-  }
-  if (tagId === 'zenodo:upload_type') {
-    return { source: 'options', field: '', value: 'dataset' }
-  }
-  if (tagId === 'zenodo:publication_date') {
-    return { source: 'msf', field: 'dcterms:created', value: '' }
-  }
-  if (tagId === 'zenodo:access_right') {
-    return { source: 'options', field: '', value: 'open' }
-  }
-  if (tagId === 'zenodo:license') {
-    return { source: 'static', field: '', value: 'cc-by-4.0' }
   }
   if (tagId === 'zenodo:keywords') {
     return { source: 'msf', field: 'keywords', value: '' }
@@ -702,18 +709,17 @@ const msfParseOptions = computed(() => {
 })
 
 async function fetchCommunityOverride() {
+  const sessionId = workflowStore.sessionId
   try {
-    const res = await api.get('/metadata/zenodo-community-override', { suppressGlobalError: true })
+    const res = await api.get('/metadata/zenodo-community-override', { suppressGlobalError: true, params: { session_id: sessionId } })
+    if (sessionId !== workflowStore.sessionId) return
     const cfg = res?.data?.config || {}
     communityOverride.value = {
-      enabled: cfg.enabled !== false,
-      community: cfg.community || '3d-big-data-space'
+      enabled: cfg.enabled === true,
+      community: cfg.community || null
     }
   } catch (e) {
-    communityOverride.value = {
-      enabled: true,
-      community: '3d-big-data-space'
-    }
+    if (sessionId === workflowStore.sessionId) communityOverride.value = { enabled: false, community: null }
   }
 }
 
@@ -731,6 +737,7 @@ async function fetchColumns() {
     }
     const res = await api.post('/edm/msf-columns', payload)
     if (epoch !== columnsEpoch) return
+    if (!res.success || !Array.isArray(res.data?.columns)) throw new Error('Missing spreadsheet columns')
     if (res.success) {
       msfColumns.value = res.data.columns || []
       sampleRecords.value = res.data.sample_records || []
@@ -738,6 +745,7 @@ async function fetchColumns() {
       const suggested = Number.isInteger(res.data.suggested_row_index) ? res.data.suggested_row_index : 0
       suggestedRowIndex.value = Math.max(0, suggested)
       selectedRowIndex.value = suggestedRowIndex.value
+      if (!props.initialMapping) selectSampleModality()
       if (res.data.msf_profile) {
         workflowStore.setMsfProfile(res.data.msf_profile)
         if (res.data.msf_profile.parse_options) {
@@ -794,6 +802,7 @@ async function testMapping() {
     const safeRowIndex = Math.max(0, Number(selectedRowIndex.value) || 0)
     const payload = {
       standard,
+      modality: activeModality.value,
       msf_path: props.msfPath,
       session_id: workflowStore.sessionId,
       row_index: safeRowIndex,
@@ -851,6 +860,7 @@ function downloadEdmValidation() {
   const report = {
     scope: 'EDM mapping preview for one spreadsheet row with an example deposit URL',
     source_filename: sample.source_filename,
+    source_path: testedSample.value?.filename || sample.source_filename,
     row_index: sample.row_index_used,
     validation: sample.validation,
     adjustments: sample.adjustments
@@ -931,6 +941,8 @@ watch(() => JSON.stringify([props.msfPath, workflowStore.sessionId, msfParseOpti
   msfColumns.value = []
   fetchColumns()
 })
+
+watch(() => workflowStore.sessionId, fetchCommunityOverride)
 
 onBeforeUnmount(() => { testEpoch++; columnsEpoch++ })
 
