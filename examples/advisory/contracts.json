@@ -13,5 +13,11 @@
         }
       }
     ]
+  },
+  "collection-draft": {
+    "label": "Collection column suggestions",
+    "sources": [],
+    "model_columns": ["Accession", "Repository ID", "Object type"],
+    "model_target_columns": {"crm.preferred_identifier": ["Accession"]}
   }
 }

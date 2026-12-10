@@ -43,6 +43,16 @@ def audio_clip():
         return data.getvalue()
 
 
+def advisory_proposal(directory):
+    source = b"o specimen\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+    write_zip(directory / "proposal-assets.zip", {"specimen.obj": source})
+    (directory / "proposal-catalogue.csv").write_text(
+        "Filename,Accession,Repository ID,Object type,Internal note\n"
+        "specimen.obj,QA-CLAY-014,876543,Clay vessel,UNAPPROVED-QA-SENTINEL\n",
+        encoding="utf-8",
+    )
+
+
 def deposit(directory):
     from services.hdm_deposit import build_deposit
 
@@ -80,12 +90,12 @@ def deposit(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixture", choices=("photo-scene", "deposit"))
+    builders = {"photo-scene": photo_scene, "deposit": deposit, "advisory-proposal": advisory_proposal}
+    parser.add_argument("fixture", choices=builders)
     parser.add_argument("directory", type=Path, help="a new output directory")
     args = parser.parse_args()
     args.directory.mkdir()
-    build = photo_scene if args.fixture == "photo-scene" else deposit
-    build(args.directory)
+    builders[args.fixture](args.directory)
 
 
 if __name__ == "__main__":
