@@ -33,7 +33,7 @@ def main():
     for index, name in enumerate(('nginx.conf', 'nginx.hpc.singularity.conf.template')):
         with tempfile.TemporaryDirectory(prefix='webhdp-link-proxy-') as directory:
             config = (ROOT / 'frontend' / name).read_text()
-            config = config.replace('${NGINX_CLIENT_MAX_BODY_SIZE}', '50G').replace('${OEMBED_FRAME_ANCESTORS}', "'self'").replace('${FRONTEND_PORT}', '80').replace('${BACKEND_PORT}', '5100')
+            config = config.replace('${NGINX_CLIENT_MAX_BODY_SIZE}', '50G').replace('${OEMBED_FRAME_ANCESTORS}', 'self').replace('${FRONTEND_PORT}', '80').replace('${BACKEND_PORT}', '5100')
             # Only upstream addressing changes for the disposable Docker fixture.
             config = config.replace('http://backend:5000', 'http://host.docker.internal:5100').replace('http://127.0.0.1:5100', 'http://host.docker.internal:5100')
             path = Path(directory) / 'default.conf'; path.write_text(config)
@@ -62,6 +62,11 @@ def main():
                 assert status == 401 and headers.get('WWW-Authenticate', '').startswith('Bearer'), (status, headers)
                 status, headers, _ = request(port, '/link/authorize', 'http://127.0.0.1:5191')
                 assert status == 200 and "frame-ancestors 'none'" in headers.get('Content-Security-Policy', ''), (status, headers)
+                status, headers, _ = request(port, '/embed/records/zenodo/10344936', 'http://127.0.0.1:5191')
+                assert status == 200 and "frame-ancestors 'self'" in headers.get('Content-Security-Policy', ''), (status, headers)
+                assert headers.get('X-Content-Type-Options') == 'nosniff', headers
+                status, headers, _ = request(port, '/embed/records/zenodo/10344936/files', 'http://127.0.0.1:5191')
+                assert status == 200 and "frame-ancestors 'none'" in headers.get('Content-Security-Policy', ''), (status, headers)
                 # Only synthetic markers: a callback request must be logged by
                 # path without its authorization code/state or bearer headers.
                 status, _, _ = request(port, '/link/authorize?code=private-code-marker&state=private-state-marker', 'http://127.0.0.1:5191')
@@ -77,7 +82,7 @@ def main():
                     time.sleep(.1)
                 assert re.search(r'\bGET /(?:link/authorize|index\.html) 200\b', access), 'Path-only access logging missing'
                 assert 'private-code-marker' not in access and 'private-state-marker' not in access, 'OAuth query leaked to access logs'
-                results.append({'template': name, 'syntax_valid': True, 'registered_origin_forwarded': True, 'idempotency_preflight_forwarded': True, 'unregistered_origin_rejected': True, 'unauthenticated_rejected': True, 'consent_framing_denied': True, 'oauth_query_excluded_from_access_logs': True})
+                results.append({'template': name, 'syntax_valid': True, 'registered_origin_forwarded': True, 'idempotency_preflight_forwarded': True, 'unregistered_origin_rejected': True, 'unauthenticated_rejected': True, 'consent_framing_denied': True, 'record_framing_scoped': True, 'oauth_query_excluded_from_access_logs': True})
             finally:
                 subprocess.run(['docker', 'stop', container], check=True, capture_output=True)
     print(json.dumps({'success': True, 'live_api': 'loopback', 'results': results}, indent=2))
