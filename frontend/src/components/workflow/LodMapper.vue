@@ -234,7 +234,7 @@
       <div class="flex flex-wrap gap-3 items-center justify-between p-4 bg-gray-50 border-b">
         <div class="flex items-center gap-3">
           <span :class="['px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider', testResult.validation.valid ? 'bg-green-100 text-green-700' : validationUnavailable ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700']">
-            {{ testResult.validation.valid ? (activeStandard === 'iiif' ? 'IIIF checks passed' : `Valid ${activeStandardLabel}`) : validationUnavailable ? 'Unverified · validator unavailable' : 'Validation Failed' }}
+            {{ testResult.validation.valid ? (activeStandard === 'edm' ? 'EDM sample checks passed' : activeStandard === 'iiif' ? 'IIIF checks passed' : `Valid ${activeStandardLabel}`) : validationUnavailable ? 'Unverified · validator unavailable' : 'Validation Failed' }}
           </span>
           <h3 class="text-sm font-bold text-gray-900">Preview · {{ sampleLabel }} - {{ activeStandard.toUpperCase() }}</h3>
         </div>
@@ -264,8 +264,24 @@
             </ul>
           </div>
           <p class="mt-4 text-xs text-gray-500">This check covers the selected record. {{ testResult.validation.details?.scope || 'Review generated defaults and warnings before processing the batch.' }}</p>
+          <details v-if="edmValidatorSteps.length" class="mt-3 text-xs text-slate-700">
+            <summary class="cursor-pointer">Local EDM validator checks</summary>
+            <dl class="mt-2 space-y-1">
+              <div v-for="step in edmValidatorSteps" :key="step.step" class="flex flex-wrap justify-between gap-x-2">
+                <dt>{{ step.step.replaceAll('_', ' ') }}</dt>
+                <dd>{{ step.status || (step.valid ? 'Passed' : 'Failed') }}</dd>
+              </div>
+            </dl>
+          </details>
         </div>
         <div class="min-w-0 flex-1 space-y-3 overflow-auto p-4">
+          <div v-if="activeStandard === 'edm'" class="space-y-2 rounded-md border border-indigo-100 bg-indigo-50 p-3 text-sm text-indigo-950">
+            <p>This sample represents one spreadsheet row and uses an example deposit URL. Check your final public record and media links before handing the EDM to an aggregator.</p>
+            <div class="flex flex-wrap gap-x-4 gap-y-2">
+              <button type="button" class="font-semibold underline underline-offset-2" @click="downloadEdmSample">Download sample XML</button>
+              <button type="button" class="font-semibold underline underline-offset-2" @click="downloadEdmValidation">Download validation report</button>
+            </div>
+          </div>
           <IiifManifestPreview v-if="activeStandard === 'iiif'" :content="testResult.json" />
           <details>
             <summary class="cursor-pointer text-sm text-indigo-700">Generated document</summary>
@@ -321,6 +337,10 @@ const validationUnavailable = computed(() => {
   if (testResult.value?.validation?.status === 'unverified') return true
   const remote = testResult.value?.validation?.details?.remote
   return remote && ['error', 'unavailable', 'disabled', 'unknown'].includes(String(remote.status).toLowerCase()) && remote.valid !== true
+})
+const edmValidatorSteps = computed(() => {
+  const steps = testResult.value?.validation?.details?.remote?.validation_results
+  return activeStandard.value === 'edm' && Array.isArray(steps) ? steps : []
 })
 const suggestedRowIndex = ref(0)
 const communityOverride = ref({
@@ -811,21 +831,39 @@ async function testMapping() {
   }
 }
 
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+function downloadEdmSample() {
+  downloadBlob(new Blob([testResult.value.xml], { type: 'application/rdf+xml' }), 'edm-sample.xml')
+}
+
+function downloadEdmValidation() {
+  const sample = testResult.value
+  const report = {
+    scope: 'EDM mapping preview for one spreadsheet row with an example deposit URL',
+    source_filename: sample.source_filename,
+    row_index: sample.row_index_used,
+    validation: sample.validation,
+    adjustments: sample.adjustments
+  }
+  downloadBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'edm-sample-validation.json')
+}
+
 async function exportMapping() {
   exporting.value = true
   try {
     const res = await api.post('/edm/mapping/export?format=json', mapping, { responseType: 'blob' })
-
     const blob = (res instanceof Blob) ? res : new Blob([res], { type: 'application/json' })
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.setAttribute('download', `lod_mappings_${new Date().toISOString().slice(0,10)}.json`)
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    window.URL.revokeObjectURL(url)
-
+    downloadBlob(blob, `lod_mappings_${new Date().toISOString().slice(0,10)}.json`)
     toast.success("Mapping exported successfully")
   } catch (e) {
     toast.error("Export failed: " + (e.message || "Unknown error"))

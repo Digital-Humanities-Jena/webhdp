@@ -203,7 +203,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import ModelPublicationQueue from '@/components/model-publication/ModelPublicationQueue.vue'
 import ModelPublicationDetails from '@/components/model-publication/ModelPublicationDetails.vue'
 import ModelPublicationMetadata from '@/components/model-publication/ModelPublicationMetadata.vue'
@@ -213,6 +213,7 @@ import publicationService, { sandboxDraftUrl } from '@/services/modelPublication
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
+const router = useRouter()
 const props = defineProps({ practice: { type: Boolean, default: false } })
 const authStore = useAuthStore()
 const demoAccount = computed(() => Boolean(authStore.user?.model_publication_only))
@@ -372,7 +373,9 @@ async function loadSamples() {
     samples.value = payload.datasets
     publishedExample.value = sandboxDraftUrl(payload.published_example)
     const requestedSample = props.practice
-      ? singleSamples.value.find(sample => sample.id === 'glazed-bowl') || singleSamples.value[0]
+      ? singleSamples.value.find(sample => sample.id === route.query.sample)
+        || singleSamples.value.find(sample => sample.id === 'glazed-bowl')
+        || singleSamples.value[0]
       : samples.value.find(sample => sample.id === route.query.sample)
     if (requestedSample && !setupInteracted) chooseSample(requestedSample, false)
   } catch {
@@ -459,7 +462,7 @@ async function refreshJobs({ restore = false } = {}) {
     if (currentJob.value) {
       const updatedJob = jobs.value.find(job => job.id === currentJob.value.id)
       if (updatedJob) currentJob.value = updatedJob
-    } else if (restore && !setupInteracted && (props.practice || !route.query.sample) && !submitting.value) {
+    } else if (restore && !setupInteracted && !route.query.sample && !submitting.value) {
       const latest = jobs.value.find(isActive) || jobs.value[0]
       if (latest) openJob(latest, false)
     }
@@ -509,6 +512,10 @@ async function submit() {
     retryKey = ''
     rememberJob(job)
     openJob(job)
+    if (route.query.sample) {
+      const { sample, ...query } = route.query
+      router.replace({ query })
+    }
     refreshJobs()
     refreshQueue()
   } catch (error) {

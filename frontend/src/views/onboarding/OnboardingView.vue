@@ -62,6 +62,7 @@
           <div class="mt-4 flex flex-wrap items-center gap-3">
             <button type="button" :disabled="saving" class="primary-action" @click="enterWorkspace('/workflow/upload')">Continue to upload</button>
             <button type="button" :disabled="saving" class="secondary-action" @click="enterWorkspace('/dashboard')">{{ onboardingRequired ? 'Skip for now' : 'Go to dashboard' }}</button>
+            <router-link to="/docs/workshop-workflows" class="secondary-action">Browse workflow guides</router-link>
           </div>
           <p v-if="saveError" class="mt-3 text-sm text-rose-700" role="alert">{{ saveError }}</p>
         </section>

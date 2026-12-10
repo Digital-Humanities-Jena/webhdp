@@ -1,3 +1,4 @@
+import { Blob } from 'node:buffer'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,6 +87,42 @@ describe('LOD preview reliability', () => {
     expect(wrapper.text()).toContain('Validation Failed')
     expect(wrapper.text()).not.toContain('Unverified · validator unavailable')
     wrapper.unmount()
+  })
+  it('labels an EDM preview as a sample and exports its XML and validation report', async () => {
+    const xml = '<rdf:RDF/>'
+    const validation = {
+      valid: true,
+      details: { remote: { validation_results: [{ step: 'VALIDATE_EXTERNAL', status: 'PASSED', valid: true }] } },
+    }
+    await button('EDM-XML').trigger('click')
+    api.post.mockResolvedValue({ success: true, data: { xml, validation, row_index_used: 0, source_filename: 'object.glb' } })
+    await button('Test Mapping').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('EDM sample checks passed')
+    expect(wrapper.text()).toContain('uses an example deposit URL')
+    expect(wrapper.text()).toContain('VALIDATE EXTERNAL')
+
+    const downloads = []
+    const createUrl = vi.fn(() => 'blob:sample')
+    const revokeUrl = vi.fn()
+    vi.stubGlobal('Blob', Blob)
+    vi.stubGlobal('URL', { createObjectURL: createUrl, revokeObjectURL: revokeUrl })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      downloads.push(this.download)
+    })
+    try {
+      await button('Download sample XML').trigger('click')
+      await button('Download validation report').trigger('click')
+      expect(downloads).toEqual(['edm-sample.xml', 'edm-sample-validation.json'])
+      expect(await createUrl.mock.calls[0][0].text()).toBe(xml)
+      const report = JSON.parse(await createUrl.mock.calls[1][0].text())
+      expect(report).toMatchObject({ row_index: 0, source_filename: 'object.glb', validation })
+      expect(revokeUrl).toHaveBeenCalledTimes(2)
+    } finally {
+      click.mockRestore()
+      vi.unstubAllGlobals()
+      wrapper.unmount()
+    }
   })
   it('provides CIDOC and JSON-LD previews with shared mappings', async () => {
     await button('CIDOC-CRM').trigger('click')

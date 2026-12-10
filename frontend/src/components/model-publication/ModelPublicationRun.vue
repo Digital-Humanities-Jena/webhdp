@@ -117,7 +117,7 @@
       <ul class="mt-3 space-y-3">
         <li v-for="(repair, index) in job.repairs" :key="index" class="break-words rounded-lg bg-slate-50 p-3 text-sm">
           <p class="font-semibold">
-            {{ repair.kind === 'relinked' ? 'Texture relinked' : repair.reason === 'unreadable_texture' ? 'Unreadable texture replaced' : 'Material color used' }}
+            {{ repair.kind === 'relinked' ? 'Texture relinked' : repair.reason === 'unreadable_texture' ? 'Unreadable texture omitted' : 'Material color used' }}
           </p>
           <p v-if="repair.kind === 'relinked'" class="mt-1 text-slate-700">
             <code>{{ repair.reference }}</code> now points to <code>{{ repair.replacement }}</code>.
